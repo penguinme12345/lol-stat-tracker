@@ -556,9 +556,13 @@ def build(
 ) -> dict[str, Any]:
     """The coaching payload shown on the Coaching and Overview pages."""
     df = df.sort_values("timestamp").reset_index(drop=True) if "timestamp" in df else df
-    focus = choose_focus(df, comparison, drivers)
+    # Rank benchmarks cover one role, so the focus goal and its progress use only that role's games.
+    role_df = df
+    if comparison and "role" in df:
+        role_df = df[df["role"] == comparison.get("role")].reset_index(drop=True)
+    focus = choose_focus(role_df, comparison, drivers)
     if focus:
-        focus["progress"] = progress(df, focus["stat"])
+        focus["progress"] = progress(role_df, focus["stat"])
     strengths, weaknesses = strengths_and_weaknesses(comparison)
     frm = form(df)
     score = performance_score(comparison, df)

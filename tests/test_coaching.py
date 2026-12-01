@@ -185,3 +185,14 @@ def test_explanations_never_credit_a_worse_than_typical_stat() -> None:
     assert out[0]["helped"] == [] and [f["feature"] for f in out[0]["hurt"]] == ["deaths"]
     assert [f["feature"] for f in out[1]["helped"]] == ["assists", "deaths"]
     assert out[1]["helped"][0]["label"] == "Assists" and out[1]["hurt"] == []
+
+
+def test_rank_focus_uses_only_the_benchmark_role() -> None:
+    mid = games(n=30)
+    # Many off-role games with very few early deaths would hide the mid-lane problem if mixed in.
+    top = games(n=30, seed=3, deaths_early=0.2).assign(role="TOP", match_id=lambda d: "T" + d["match_id"])
+    top["timestamp"] = top["timestamp"] + 10_000_000_000
+    payload = coaching.build(pd.concat([mid, top]), comparison_for(mid), {}, None, [], {"reliability": "low"}, None)
+    assert payload["focus"]["stat"] == "deaths_before_15"
+    assert payload["focus"]["you"] > 2.0
+    assert len(payload["focus"]["progress"]["series"]) == 30
