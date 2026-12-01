@@ -36,9 +36,8 @@ class Settings:
     refresh_cooldown_seconds: int = field(default_factory=lambda: _int("REFRESH_COOLDOWN_SECONDS", 120))
     lookups_per_ip_per_minute: int = field(default_factory=lambda: _int("LOOKUPS_PER_IP_PER_MINUTE", 10))
     run_worker: bool = field(default_factory=lambda: os.getenv("RUN_WORKER", "1").strip() not in {"0", "false", "no"})
-    trust_proxy_headers: bool = field(
-        default_factory=lambda: os.getenv("TRUST_PROXY_HEADERS", "").strip() in {"1", "true", "yes"}
-    )
+    # Number of reverse proxies in front of the app (Render, Fly, Railway: 1). 0 = use the socket address.
+    trusted_proxy_hops: int = field(default_factory=lambda: _int("TRUSTED_PROXY_HOPS", 0))
     allowed_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip())
     )

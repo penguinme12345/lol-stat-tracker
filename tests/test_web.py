@@ -139,7 +139,7 @@ def env(tmp_path):
         refresh_cooldown_seconds=120,
         lookups_per_ip_per_minute=5,
         run_worker=False,
-        trust_proxy_headers=False,
+        trusted_proxy_hops=0,
         allowed_origins=(),
     )
     ui = tmp_path / "ui"
@@ -309,3 +309,31 @@ def test_match_detail_and_champions(env) -> None:
     champions = client.get(f"/api/players/{PUUID}/champions").json()["champions"]
     assert sum(c["games"] for c in champions) == 24
     assert {c["champion"] for c in champions} <= {"Ahri", "Zed", "Akali"}
+
+
+def test_client_ip_ignores_spoofed_forwarded_entries() -> None:
+    from starlette.requests import Request
+
+    from lol_stat_tracker.web.app import resolve_client_ip
+
+    def req(xff: str | None) -> Request:
+        headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+        return Request({"type": "http", "headers": headers, "client": ("10.0.0.1", 1234)})
+
+    # Behind one proxy, the client's own (spoofable) entries come first and the proxy's entry is last.
+    assert resolve_client_ip(req("6.6.6.6, 203.0.113.9"), 1) == "203.0.113.9"
+    assert resolve_client_ip(req("203.0.113.9"), 1) == "203.0.113.9"
+    assert resolve_client_ip(req(None), 1) == "10.0.0.1"
+    assert resolve_client_ip(req("6.6.6.6"), 0) == "10.0.0.1"
+
+
+def test_sqlite_data_directory_is_created(tmp_path) -> None:
+    db = Database(f"sqlite:///{tmp_path / 'nested' / 'dir' / 'web.db'}")
+    app = create_app(
+        settings=Settings(database_url="unused", riot_api_key="t", run_worker=False, trusted_proxy_hops=0),
+        db=db,
+        start_worker=False,
+    )
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+    assert (tmp_path / "nested" / "dir" / "web.db").exists()
