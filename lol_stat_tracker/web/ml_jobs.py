@@ -43,15 +43,22 @@ def needs_training(session: Session, min_games: int) -> bool:
     if count < min_games:
         return False
     row = registry.active_row(session, winprob.MODEL_NAME, winprob.STATE_VERSION)
-    return row is None or count >= row.n_games * RETRAIN_GROWTH
+    if row is None:
+        return True
+    # Compare with how many games were cached when it last trained, not how many it used: training is capped at
+    # max_games, so the used count stops growing while the cache keeps going.
+    cached_then = int((row.metrics or {}).get("cached_games") or row.n_games)
+    return count >= cached_then * RETRAIN_GROWTH
 
 
 def train_win_probability(session: Session, max_games: int) -> registry.MLModel | None:
+    cached = timeline_game_count(session)
     frame = winprob.training_rows(iter_timeline_games(session, max_games))
     games = int(frame["match_id"].nunique()) if not frame.empty else 0
     if games < 10:
         return None
     model, metrics = winprob.evaluate_and_fit(frame)
+    metrics["cached_games"] = cached
     row = registry.save_model(session, winprob.MODEL_NAME, model, winprob.STATE_VERSION, games, metrics)
     logger.info("Trained win-probability model on %d games: %s", games, metrics["metrics"]["brier"])
     return row

@@ -289,3 +289,23 @@ def test_percentile_handles_ties_and_flat_stats() -> None:
     assert not population.informative(flat)
     mostly_zero = [0.0] * 60 + list(np.linspace(0.1, 4, 41))
     assert population.percentile(mostly_zero, 0.0) == pytest.approx(29.5)
+
+
+def test_fast_metrics_match_sklearn() -> None:
+    from sklearn.metrics import brier_score_loss, roc_auc_score
+
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, 200)
+    p = np.round(rng.random(200), 2)  # rounding creates ties
+    assert evaluation.fast_auc(y, p) == pytest.approx(roc_auc_score(y, p))
+    assert evaluation.brier(y, p) == pytest.approx(brier_score_loss(y, p))
+    assert evaluation.fast_auc(np.ones(5), p[:5]) is None
+
+
+def test_heldout_importance_finds_the_signal() -> None:
+    frame = _frame(150, signal=3.0)
+    folds = evaluation.time_series_folds(len(frame))
+    pairs = evaluation.heldout_permutation_importance(
+        _logistic, frame[["x", "noise"]], frame["win"], ["x", "noise"], folds
+    )
+    assert pairs[0]["feature"] == "x"

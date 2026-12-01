@@ -480,3 +480,14 @@ def test_crawler_respects_hourly_budget(env) -> None:
     assert len(fetched) == 2
     now[0] = 3601
     assert crawler.step(db.session) is True
+
+
+def test_win_probability_does_not_retrain_past_the_cap(env) -> None:
+    client, app, *_ = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    worker = app.state.worker
+    worker.win_model_min_games = 10
+    worker.win_model_max_games = 12  # far below the 24 cached games
+    assert worker.train_models() is True
+    assert worker.train_models() is False
