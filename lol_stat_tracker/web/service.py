@@ -17,7 +17,7 @@ from lol_stat_tracker.coaching_engine_v2 import generate_deep_analysis_report, g
 from lol_stat_tracker.features import _extract_row, _participant_lookup, is_supported_match
 from lol_stat_tracker.insights import last_game_summary, prepare_frame, weekly_summary
 from lol_stat_tracker.ml import winprob
-from lol_stat_tracker.riot_client import RiotAPIError, RiotClient
+from lol_stat_tracker.riot_client import RiotAPIError, RiotClient, solo_rank
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
 from lol_stat_tracker.web import ml_jobs
 from lol_stat_tracker.web.models import (
@@ -149,6 +149,7 @@ def player_dict(player: Player) -> dict[str, Any]:
         "platform": player.platform,
         "region": player.region,
         "last_synced_at": player.last_synced_at,
+        "rank": {"tier": player.tier, "division": player.division, "lp": player.lp} if player.tier else None,
     }
 
 
@@ -207,6 +208,15 @@ def _ensure_match(session: Session, client: RiotClient, match_id: str) -> tuple[
     return match, fetched
 
 
+def _fetch_rank(client: RiotClient, platform: str, puuid: str) -> dict[str, Any] | None:
+    """Ranked Solo/Duo tier for benchmarks. Optional: a failure here never fails the sync."""
+    try:
+        return solo_rank(client.get_ranked_entries(platform, puuid))
+    except (RiotAPIError, ValueError, AttributeError) as exc:
+        logger.info("Rank unavailable for %s: %s", puuid[:8], exc)
+        return None
+
+
 def _link_player_match(session: Session, puuid: str, match: Match) -> None:
     link = session.get(PlayerMatch, (puuid, match.match_id))
     if link is not None and link.feature_version == FEATURE_VERSION and link.features is not None:
@@ -233,11 +243,18 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
         player = session.get(Player, job.puuid) if job else None
         if job is None or player is None:
             return
-        puuid, region = player.puuid, player.region
+        puuid, region, platform = player.puuid, player.region, player.platform
 
     try:
         client = client_factory(region)
         match_ids = client.get_match_ids(puuid, count=match_count)
+        rank = _fetch_rank(client, platform, puuid)
+        with session_scope() as session:
+            player = session.get(Player, puuid)
+            player.tier = rank["tier"] if rank else None
+            player.division = rank["division"] if rank else None
+            player.lp = rank["lp"] if rank else None
+            tier = player.tier
         with session_scope() as session:
             job = session.get(SyncJob, job_id)
             job.total = len(match_ids)
@@ -247,6 +264,8 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
         for index, match_id in enumerate(match_ids, start=1):
             with session_scope() as session:
                 match, fetched = _ensure_match(session, client, match_id)
+                if match.rank_tier is None and tier is not None:
+                    match.rank_tier = tier
                 session.flush()
                 _link_player_match(session, puuid, match)
                 new_matches += int(fetched)
@@ -306,6 +325,7 @@ def build_report(session: Session, puuid: str) -> PlayerReport:
         report.report = _jsonable(
             {
                 "games_needed": MIN_MATCHES_TO_TRAIN,
+                "population": _population_comparison(session, puuid, df),
                 "basics": _basic_stats(df),
                 "weekly": weekly_summary(df, {}) if not df.empty else None,
             }
@@ -325,6 +345,7 @@ def build_report(session: Session, puuid: str) -> PlayerReport:
     report.report = _jsonable(
         {
             "basics": _basic_stats(df),
+            "population": _population_comparison(session, puuid, df),
             "intelligence": intelligence,
             "deep": generate_deep_analysis_report(df=df, metrics=trained.metrics, model=trained.model),
             "last_game": last_game_summary(df, trained.metrics, trained.model),
@@ -333,6 +354,19 @@ def build_report(session: Session, puuid: str) -> PlayerReport:
         }
     )
     return report
+
+
+def _population_comparison(session: Session, puuid: str, df: pd.DataFrame) -> dict[str, Any] | None:
+    from lol_stat_tracker.web import population
+
+    try:
+        # Runs while the report row is half-built, so don't let these reads flush it.
+        with session.no_autoflush:
+            player = session.get(Player, puuid)
+            return population.player_comparison(session, df, player.tier if player else None)
+    except Exception:
+        logger.exception("Population comparison failed for %s", puuid[:8])
+        return None
 
 
 def model_evidence(metrics: dict[str, Any]) -> dict[str, Any]:

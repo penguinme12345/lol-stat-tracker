@@ -109,8 +109,12 @@ class FakeRiot:
             raise RiotAPIError("Not found on Riot API (404).", status_code=404)
         return {"puuid": PUUID, "gameName": "Tester", "tagLine": "NA1"}
 
-    def get_match_ids(self, puuid: str, count: int = 100, start: int = 0) -> list[str]:
+    def get_match_ids(self, puuid: str, count: int = 100, start: int = 0, queue: int | None = None) -> list[str]:
         self.calls.append("ids")
+        if puuid.startswith("seed-"):
+            # Crawled players: a few games of their own, beyond the looked-up player's.
+            n = int(puuid.rsplit("-", 1)[1])
+            return [f"NA1_{2000 + 10 * n + i}" for i in range(min(count, 4))]
         return self.ids[:count]
 
     def get_match(self, match_id: str) -> dict[str, Any]:
@@ -118,6 +122,24 @@ class FakeRiot:
         index = int(match_id.split("_")[1]) - 1000
         queue = 450 if self.aram_every and index % self.aram_every == 0 else 420
         return fake_match(match_id, index, queue_id=queue)
+
+    def get_ranked_entries(self, platform: str, puuid: str) -> list[dict[str, Any]]:
+        self.calls.append("rank")
+        return [
+            {"queueType": "RANKED_FLEX_SR", "tier": "SILVER", "rank": "I", "leaguePoints": 3},
+            {
+                "queueType": "RANKED_SOLO_5x5",
+                "tier": "GOLD",
+                "rank": "II",
+                "leaguePoints": 41,
+                "wins": 30,
+                "losses": 28,
+            },
+        ]
+
+    def get_league_page(self, platform: str, tier: str, division: str = "I", page: int = 1) -> list[dict[str, Any]]:
+        self.calls.append(f"league:{tier}")
+        return [{"puuid": f"seed-{tier}-{i}", "tier": tier, "rank": division} for i in range(3)]
 
     def get_match_timeline(self, match_id: str) -> dict[str, Any]:
         self.calls.append(f"timeline:{match_id}")
@@ -373,3 +395,88 @@ def test_report_includes_model_evidence(env) -> None:
     if evidence["reliability"] == "low":
         assert intel["counterfactual_deltas"] == []
         assert evidence["reasons"]
+
+
+def test_rank_is_stored_and_tags_games(env) -> None:
+    client, app, fake, db = env
+    body = client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"}).json()
+    run_worker(app)
+    player = client.get(f"/api/players/{PUUID}").json()["player"]
+    assert player["rank"] == {"tier": "GOLD", "division": "II", "lp": 41}
+    with db.session() as session:
+        assert session.get(Match, "NA1_1001").rank_tier == "GOLD"
+    assert body["job"]
+
+
+def test_rank_failure_does_not_fail_sync(env) -> None:
+    client, app, fake, _ = env
+
+    def broken(*args, **kwargs):
+        raise RiotAPIError("Forbidden", status_code=403)
+
+    fake.get_ranked_entries = broken
+    job = client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"}).json()["job"]
+    run_worker(app)
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "done"
+    assert client.get(f"/api/players/{PUUID}").json()["player"]["rank"] is None
+
+
+def test_population_pipeline_end_to_end(env) -> None:
+    from lol_stat_tracker.web import population
+    from lol_stat_tracker.web.crawler import Crawler
+    from lol_stat_tracker.web.models import CrawlSeed, ParticipantGame
+
+    client, app, fake, db = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+
+    # Crawler: league page -> seeds -> each seed's recent games, one step at a time.
+    crawler = Crawler(lambda region: fake, matches_per_hour=1000, platforms=("na1",), rng=random.Random(1))
+    for _ in range(40):
+        crawler.step(db.session)
+    with db.session() as session:
+        seeds = session.query(CrawlSeed).all()
+        assert len(seeds) >= 3 and all(s.crawled_at for s in seeds[:3])
+        crawled = session.get(Match, "NA1_2001")  # NA1_2000 is an ARAM game in the fake
+        assert crawled is not None and crawled.rank_tier == seeds[0].tier and crawled.timeline is not None
+
+    # Every participant of every cached game gets a feature row.
+    worker = app.state.worker
+    with db.session() as session:
+        while population.extract_pending(session, limit=10):
+            pass
+        games = session.query(Match).filter(Match.timeline.is_not(None)).count()
+        assert session.query(ParticipantGame).count() == games * 10
+
+    worker.population_min_rows = 100
+    worker.win_model_min_games = 10_000
+    assert worker.train_models() is True
+    with db.session() as session:
+        from lol_stat_tracker.web.models import Player
+
+        session.get(Player, PUUID).last_synced_at = None
+    client.post(f"/api/players/{PUUID}/refresh")
+    run_worker(app)
+    comparison = client.get(f"/api/players/{PUUID}/report").json()["report"]["population"]
+    assert comparison is not None
+    assert comparison["role"] in {"MIDDLE", "TOP", "JUNGLE", "BOTTOM", "UTILITY"}
+    stats = {s["stat"]: s for s in comparison["stats"]}
+    assert "cs_per_min" in stats
+    assert 0 <= stats["cs_per_min"]["percentile"] <= 100
+    assert stats["deaths"]["better_than_pct"] == 100 - stats["deaths"]["percentile"]
+
+
+def test_crawler_respects_hourly_budget(env) -> None:
+    from lol_stat_tracker.web.crawler import Crawler
+
+    _, _, fake, db = env
+    now = [0.0]
+    crawler = Crawler(
+        lambda region: fake, matches_per_hour=2, platforms=("na1",), clock=lambda: now[0], rng=random.Random(0)
+    )
+    for _ in range(20):
+        crawler.step(db.session)
+    fetched = [c for c in fake.calls if c.startswith("match:")]
+    assert len(fetched) == 2
+    now[0] = 3601
+    assert crawler.step(db.session) is True

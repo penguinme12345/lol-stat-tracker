@@ -27,6 +27,7 @@ from lol_stat_tracker.riot_client import (
     _parse_rate_limits,
 )
 from lol_stat_tracker.web import service
+from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
 from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob
 from lol_stat_tracker.web.settings import Settings, get_settings
@@ -124,6 +125,9 @@ def create_app(
         settings.sync_match_count,
         win_model_min_games=settings.win_model_min_games,
         win_model_max_games=settings.win_model_max_games,
+        crawler=Crawler(client_factory, settings.crawl_matches_per_hour, settings.crawl_platforms),
+        population_min_rows=settings.population_min_rows,
+        population_max_rows=settings.population_max_rows,
     )
     run_worker = settings.run_worker if start_worker is None else start_worker
     lookup_limiter = IpRateLimiter(settings.lookups_per_ip_per_minute)

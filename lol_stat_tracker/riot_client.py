@@ -37,6 +37,13 @@ PLATFORM_ROUTING = {
     "vn2": "sea",
 }
 
+# Ranked tiers, lowest first. Master and above have no divisions and their own league endpoints.
+TIERS = ("IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER")
+APEX_TIERS = ("MASTER", "GRANDMASTER", "CHALLENGER")
+DIVISIONS = ("I", "II", "III", "IV")
+RANKED_SOLO_QUEUE = "RANKED_SOLO_5x5"
+RANKED_SOLO_QUEUE_ID = 420
+
 # Riot's match-v5 /ids endpoint returns at most 100 ids per call.
 MATCH_IDS_PAGE_SIZE = 100
 
@@ -187,25 +194,30 @@ class RiotClient:
     def get_puuid(self, game_name: str, tag_line: str) -> str:
         return str(self.get_account(game_name, tag_line)["puuid"])
 
-    def get_match_ids_page(self, puuid: str, count: int = MATCH_IDS_PAGE_SIZE, start: int = 0) -> list[str]:
+    def get_match_ids_page(
+        self, puuid: str, count: int = MATCH_IDS_PAGE_SIZE, start: int = 0, queue: int | None = None
+    ) -> list[str]:
         count = max(1, min(int(count), MATCH_IDS_PAGE_SIZE))
         encoded = quote(puuid, safe="")
         if self.use_proxy:
             url = self._proxy_url(f"/riot/matches/by-puuid/{self.region}/{encoded}/ids")
         else:
             url = f"{self._base()}/lol/match/v5/matches/by-puuid/{encoded}/ids"
-        payload = self._request(url, params={"start": start, "count": count})
+        params: dict[str, Any] = {"start": start, "count": count}
+        if queue is not None:
+            params["queue"] = int(queue)
+        payload = self._request(url, params=params)
         if not isinstance(payload, list):
             raise RiotAPIError("Unexpected match id response format.")
         return [str(match_id) for match_id in payload]
 
-    def get_match_ids(self, puuid: str, count: int = 100, start: int = 0) -> list[str]:
+    def get_match_ids(self, puuid: str, count: int = 100, start: int = 0, queue: int | None = None) -> list[str]:
         """Fetch up to `count` most recent match ids, paging past Riot's 100-per-call cap."""
         ids: list[str] = []
         offset = start
         while len(ids) < count:
             page_size = min(MATCH_IDS_PAGE_SIZE, count - len(ids))
-            page = self.get_match_ids_page(puuid, count=page_size, start=offset)
+            page = self.get_match_ids_page(puuid, count=page_size, start=offset, queue=queue)
             ids.extend(page)
             if len(page) < page_size:
                 break
@@ -233,6 +245,54 @@ class RiotClient:
         if not isinstance(payload, dict):
             raise RiotAPIError(f"Unexpected timeline response format for {match_id}.")
         return payload
+
+    # league-v4 is served per platform (na1, euw1, ...), not per routing region.
+
+    def _platform_url(self, platform: str, path: str) -> str:
+        key = (platform or "").strip().lower()
+        if PLATFORM_ROUTING.get(key) != self.region:
+            raise ValueError(f"Server '{platform}' isn't in the {self.region} region.")
+        if self.use_proxy:
+            raise RiotAPIError("Ranked data isn't available through the Riot proxy.", status_code=503)
+        return f"https://{key}.api.riotgames.com{path}"
+
+    def get_ranked_entries(self, platform: str, puuid: str) -> list[dict[str, Any]]:
+        """A player's ranked entries (one per queue they're placed in)."""
+        url = self._platform_url(platform, f"/lol/league/v4/entries/by-puuid/{quote(puuid, safe='')}")
+        payload = self._request(url)
+        return payload if isinstance(payload, list) else []
+
+    def get_league_page(self, platform: str, tier: str, division: str = "I", page: int = 1) -> list[dict[str, Any]]:
+        """Players in one tier and division (about 205 per page); for apex tiers, the whole league."""
+        tier = tier.upper()
+        if tier not in TIERS:
+            raise ValueError(f"Unknown tier '{tier}'.")
+        if tier in APEX_TIERS:
+            if page > 1:
+                return []
+            path = f"/lol/league/v4/{tier.lower()}leagues/by-queue/{RANKED_SOLO_QUEUE}"
+            payload = self._request(self._platform_url(platform, path))
+            entries = payload.get("entries", []) if isinstance(payload, dict) else []
+            return [{**e, "tier": tier} for e in entries]
+        if division not in DIVISIONS:
+            raise ValueError(f"Unknown division '{division}'.")
+        path = f"/lol/league/v4/entries/{RANKED_SOLO_QUEUE}/{tier}/{division}"
+        payload = self._request(self._platform_url(platform, path), params={"page": int(page)})
+        return payload if isinstance(payload, list) else []
+
+
+def solo_rank(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The Ranked Solo/Duo entry from get_ranked_entries, trimmed to what we store."""
+    for entry in entries:
+        if entry.get("queueType") == RANKED_SOLO_QUEUE and entry.get("tier") in TIERS:
+            return {
+                "tier": entry["tier"],
+                "division": entry.get("rank") if entry["tier"] not in APEX_TIERS else None,
+                "lp": int(entry.get("leaguePoints", 0) or 0),
+                "wins": int(entry.get("wins", 0) or 0),
+                "losses": int(entry.get("losses", 0) or 0),
+            }
+    return None
 
 
 def _error_message(status_code: int) -> str:

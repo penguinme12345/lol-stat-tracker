@@ -197,3 +197,95 @@ def test_events_are_credited_to_the_right_team() -> None:
         ("elder_diff", 100),
         ("kill_diff", 100),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Population
+# ---------------------------------------------------------------------------
+
+
+def _population_frame(n_games: int = 400, seed: int = 0) -> pd.DataFrame:
+    """Ten rows per game; deaths and gold lead at 15 drive the result."""
+    from lol_stat_tracker.ml.population import ROLES
+
+    rng = np.random.default_rng(seed)
+    rows = []
+    for g in range(n_games):
+        tier = "GOLD" if g % 2 else "SILVER"
+        lead = rng.normal(0, 1500)
+        blue_wins = rng.random() < 1 / (1 + np.exp(-lead / 800))
+        for side in (1, -1):
+            for role in ROLES:
+                deaths = max(0, int(rng.normal(5 - side * lead / 1500, 2)))
+                rows.append(
+                    {
+                        "match_id": f"G{g}",
+                        "role": role,
+                        "tier": tier,
+                        "win": int(blue_wins if side == 1 else not blue_wins),
+                        "gold_diff_15": side * lead / 5 + rng.normal(0, 200),
+                        "deaths": deaths,
+                        "cs_per_min": rng.normal(7 if tier == "GOLD" else 6, 1),
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def test_role_models_learn_from_population(monkeypatch) -> None:
+    from lol_stat_tracker.ml import population
+
+    monkeypatch.setattr(population, "MIN_ROLE_ROWS", 200)
+    models, metrics = population.fit_role_models(_population_frame())
+    assert set(models) == set(population.ROLES)
+    mid = metrics["roles"]["MIDDLE"]
+    assert mid["rows"] == 800 and mid["games"] == 400
+    assert mid["metrics"]["roc_auc"]["value"] > 0.7
+    drivers = [d["feature"] for d in mid["drivers"]]
+    assert drivers and drivers[0] in {"gold_diff_15", "deaths"}
+
+
+def test_benchmarks_and_percentiles() -> None:
+    from lol_stat_tracker.ml import population
+
+    frame = _population_frame(200)
+    bench = population.build_benchmarks(frame)
+    assert {"MIDDLE:ALL", "MIDDLE:GOLD", "MIDDLE:SILVER"} <= set(bench["buckets"])
+    q = bench["buckets"]["MIDDLE:GOLD"]["quantiles"]["cs_per_min"]
+    assert population.percentile(q, q[50]) == pytest.approx(50, abs=1)
+    assert population.percentile(q, -100) == 0 and population.percentile(q, 100) == 100
+
+    player = pd.DataFrame({"role": ["MIDDLE"] * 5, "cs_per_min": [8.0] * 5, "deaths": [2] * 5})
+    gold = population.compare_player(bench, player, "MIDDLE", "GOLD")
+    assert gold["tier"] == "GOLD" and gold["exact_tier"]
+    stats = {s["stat"]: s for s in gold["stats"]}
+    assert stats["cs_per_min"]["percentile"] > 75
+    assert stats["deaths"]["better_than_pct"] > 50
+    # An unknown tier falls back to every rank for that role.
+    fallback = population.compare_player(bench, player, "MIDDLE", "CHALLENGER")
+    assert fallback["tier"] == "ALL" and not fallback["exact_tier"]
+    # Against Silver, the same CS ranks higher than against Gold.
+    silver = {s["stat"]: s for s in population.compare_player(bench, player, "MIDDLE", "SILVER")["stats"]}
+    assert silver["cs_per_min"]["percentile"] >= stats["cs_per_min"]["percentile"]
+
+
+def test_solo_rank_parsing() -> None:
+    from lol_stat_tracker.riot_client import solo_rank
+
+    assert solo_rank([]) is None
+    assert solo_rank([{"queueType": "RANKED_SOLO_5x5", "tier": "MASTER", "rank": "I", "leaguePoints": 120}]) == {
+        "tier": "MASTER",
+        "division": None,
+        "lp": 120,
+        "wins": 0,
+        "losses": 0,
+    }
+
+
+def test_percentile_handles_ties_and_flat_stats() -> None:
+    from lol_stat_tracker.ml import population
+
+    flat = [0.0] * 101
+    assert population.percentile(flat, 0.0) == pytest.approx(50)
+    assert not population.informative(flat)
+    mostly_zero = [0.0] * 60 + list(np.linspace(0.1, 4, 41))
+    assert population.percentile(mostly_zero, 0.0) == pytest.approx(29.5)

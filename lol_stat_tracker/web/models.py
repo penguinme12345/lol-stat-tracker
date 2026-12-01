@@ -44,6 +44,10 @@ class Player(Base):
     region: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Ranked Solo/Duo at the last sync; None when unranked or not fetched.
+    tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    division: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    lp: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Match(Base):
@@ -58,6 +62,10 @@ class Match(Base):
     payload: Mapped[bytes] = mapped_column(LargeBinary)
     timeline: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Approximate rank of the game: the tier of the ranked player we found it through.
+    rank_tier: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    # True once all ten participants' feature rows have been extracted.
+    participants_extracted: Mapped[bool] = mapped_column(default=False)
 
 
 class PlayerMatch(Base):
@@ -117,3 +125,30 @@ class MLModel(Base):
     # joblib dump, zlib-compressed. Only ever written by our own trainer, never from user input.
     blob: Mapped[bytes] = mapped_column(LargeBinary)
     active: Mapped[bool] = mapped_column(default=True)
+
+
+class ParticipantGame(Base):
+    """Feature row for each of the ten players in a cached game: the population the shared models learn from."""
+
+    __tablename__ = "participant_games"
+
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.match_id", ondelete="CASCADE"), primary_key=True)
+    puuid: Mapped[str] = mapped_column(String(100), primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), index=True)
+    tier: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    win: Mapped[bool] = mapped_column(default=False)
+    game_end_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    features: Mapped[dict[str, Any]] = mapped_column(JSON)
+    feature_version: Mapped[int] = mapped_column(Integer, default=FEATURE_VERSION)
+
+
+class CrawlSeed(Base):
+    """A ranked player whose recent games the crawler collects for the population model."""
+
+    __tablename__ = "crawl_seeds"
+
+    puuid: Mapped[str] = mapped_column(String(100), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(8))
+    tier: Mapped[str] = mapped_column(String(16), index=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)

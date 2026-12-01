@@ -92,6 +92,36 @@ const FEATURE_LABELS: Record<string, string> = {
   cs_diff_10: "CS diff @10",
   xp_diff_10: "XP diff @10",
   deaths_before_15: "Deaths before 15m",
+  cs_10: "CS @10",
+  control_wards_per_game: "Control wards",
+  dragon_participation_rate: "Dragon participation",
+  turret_participation_rate: "Tower participation",
+  xp_diff_15: "XP diff @15",
+  cs_diff_15: "CS diff @15",
 };
+
+const TIER_NAMES: Record<string, string> = {
+  IRON: "Iron",
+  BRONZE: "Bronze",
+  SILVER: "Silver",
+  GOLD: "Gold",
+  PLATINUM: "Platinum",
+  EMERALD: "Emerald",
+  DIAMOND: "Diamond",
+  MASTER: "Master",
+  GRANDMASTER: "Grandmaster",
+  CHALLENGER: "Challenger",
+};
+export const tierLabel = (tier: string) => TIER_NAMES[tier] ?? tier;
+export const rankLabel = (rank: { tier: string; division: string | null; lp: number | null }) =>
+  `${tierLabel(rank.tier)}${rank.division ? ` ${rank.division}` : ""}${rank.lp != null ? ` · ${rank.lp} LP` : ""}`;
+
+/** "73rd" */
+export function ordinal(n: number) {
+  const v = Math.round(n);
+  const s = ["th", "st", "nd", "rd"];
+  const mod = v % 100;
+  return `${v}${s[(mod - 20) % 10] || s[mod] || s[0]}`;
+}
 export const featureLabel = (f: string) =>
   FEATURE_LABELS[f] ?? f.replace(/^(num|cat)__/, "").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());

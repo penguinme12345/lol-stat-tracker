@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
 import { ApiError, api, isActive, type Job, type Player } from "../lib/api";
-import { fromSlug, serverLabel, timeAgo } from "../lib/format";
+import { fromSlug, rankLabel, serverLabel, timeAgo } from "../lib/format";
 import { Badge, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
 
 export interface PlayerContext {
@@ -86,6 +86,7 @@ export function PlayerLayout() {
           </h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
             <Badge>{serverLabel(player.platform)}</Badge>
+            {player.rank && <Badge tone="gold">{rankLabel(player.rank)}</Badge>}
             <span>Updated {timeAgo(player.last_synced_at)}</span>
           </div>
         </div>
