@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LoL Coach Tracker</title>
+  <meta name="description" content="Personal League of Legends coaching from your own match history." />
+  <style>
+    :root {
+      --bg: #0e1116; --panel: #161b22; --border: #2a313c; --text: #e6edf3; --muted: #8b949e;
+      --accent: #4f9cf9; --win: #3fb950; --loss: #f85149; --warn: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 960px; margin: 0 auto; padding: 32px 16px 64px; }
+    h1 { font-size: 28px; margin: 0 0 4px; }
+    h2 { font-size: 18px; margin: 0 0 12px; }
+    p.lead { color: var(--muted); margin: 0 0 24px; }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+    form { display: grid; grid-template-columns: 1fr 200px auto; gap: 12px; }
+    @media (max-width: 640px) { form { grid-template-columns: 1fr; } }
+    input, select, button { font: inherit; border-radius: 8px; border: 1px solid var(--border); padding: 10px 12px; background: var(--bg); color: var(--text); }
+    button { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    .hidden { display: none; }
+    .status { color: var(--muted); margin-top: 12px; min-height: 1.5em; }
+    .status.error { color: var(--loss); }
+    progress { width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .stat { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .stat .label { color: var(--muted); font-size: 13px; }
+    .stat .value { font-size: 22px; font-weight: 700; }
+    .focus { font-size: 18px; font-weight: 600; color: var(--warn); }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 500; }
+    .table-wrap { overflow-x: auto; }
+    .W { color: var(--win); font-weight: 700; } .L { color: var(--loss); font-weight: 700; }
+    .header-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .secondary { background: transparent; color: var(--text); border-color: var(--border); }
+    footer { color: var(--muted); font-size: 12px; margin-top: 40px; }
+    footer a { color: var(--muted); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>LoL Coach Tracker</h1>
+  <p class="lead">Coaching from your own match history: what wins you games, and what to work on next.</p>
+
+  <section class="panel">
+    <form id="lookup">
+      <input id="riotId" placeholder="Riot ID, e.g. Faker#KR1" autocomplete="off" required maxlength="40" aria-label="Riot ID" />
+      <select id="server" aria-label="Server">
+        <option value="na1">North America</option>
+        <option value="euw1">Europe West</option>
+        <option value="eun1">Europe Nordic &amp; East</option>
+        <option value="kr">Korea</option>
+        <option value="jp1">Japan</option>
+        <option value="br1">Brazil</option>
+        <option value="la1">Latin America North</option>
+        <option value="la2">Latin America South</option>
+        <option value="oc1">Oceania</option>
+        <option value="tr1">Turkey</option>
+        <option value="ru">Russia</option>
+        <option value="me1">Middle East</option>
+        <option value="sg2">Southeast Asia</option>
+        <option value="tw2">Taiwan, Hong Kong &amp; Macao</option>
+        <option value="vn2">Vietnam</option>
+      </select>
+      <button id="go" type="submit">Analyze</button>
+    </form>
+    <div id="status" class="status" role="status"></div>
+    <progress id="progress" class="hidden" max="1" value="0"></progress>
+  </section>
+
+  <section id="result" class="hidden">
+    <div class="panel">
+      <div class="header-row">
+        <h2 id="playerName"></h2>
+        <button id="refresh" class="secondary" type="button">Refresh games</button>
+      </div>
+      <div class="stats" id="basics"></div>
+    </div>
+
+    <div class="panel" id="coachingPanel">
+      <h2>Coaching</h2>
+      <div id="coachingBody"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Recent games</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Result</th><th>Champion</th><th>Role</th><th>K / D / A</th><th>CS/min</th><th>Gold diff @10</th><th>Date</th></tr></thead>
+          <tbody id="matches"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Only Summoner's Rift games (Ranked, Draft, Blind, Quickplay, Swiftplay) are analyzed. <a href="/legal">Privacy &amp; legal</a></p>
+    <p>LoL Coach Tracker isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</p>
+  </footer>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const ROLE = { TOP: "Top", JUNGLE: "Jungle", MIDDLE: "Mid", BOTTOM: "Bot", UTILITY: "Support" };
+  let current = null;  // { puuid, server, riotId }
+  let pollTimer = null;
+
+  function setStatus(text, isError = false) {
+    $("status").textContent = text;
+    $("status").className = "status" + (isError ? " error" : "");
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+    let data = {};
+    try { data = await res.json(); } catch (_) { /* empty body */ }
+    if (!res.ok) {
+      const detail = data.detail;
+      const msg = typeof detail === "string" ? detail
+        : Array.isArray(detail) ? detail.map((d) => d.msg).join("; ")
+        : `Request failed (${res.status})`;
+      const err = new Error(msg); err.status = res.status; throw err;
+    }
+    return data;
+  }
+
+  function stat(label, value) {
+    const el = document.createElement("div"); el.className = "stat";
+    const l = document.createElement("div"); l.className = "label"; l.textContent = label;
+    const v = document.createElement("div"); v.className = "value"; v.textContent = value;
+    el.append(l, v); return el;
+  }
+
+  const pct = (x) => (x == null ? "–" : `${Math.round(x * 100)}%`);
+  const num = (x, d = 1) => (x == null ? "–" : Number(x).toFixed(d));
+
+  function showJob(job) {
+    const bar = $("progress");
+    if (!job || job.status === "done") { bar.classList.add("hidden"); return; }
+    if (job.status === "failed") { bar.classList.add("hidden"); setStatus(job.error || "Sync failed.", true); return; }
+    bar.classList.remove("hidden");
+    bar.max = Math.max(job.total, 1); bar.value = job.done;
+    setStatus(job.status === "queued" && job.queue_position > 1
+      ? `You're #${job.queue_position} in line. Riot limits how fast we can download games.`
+      : job.message);
+  }
+
+  async function poll(jobId) {
+    clearTimeout(pollTimer);
+    try {
+      const job = await api(`/api/jobs/${jobId}`);
+      showJob(job);
+      if (job.status === "queued" || job.status === "running") {
+        pollTimer = setTimeout(() => poll(jobId), 1500);
+      } else if (job.status === "done") {
+        setStatus("Up to date.");
+        await loadResults();
+      }
+    } catch (err) { setStatus(err.message, true); }
+  }
+
+  function renderBasics(report) {
+    const b = (report && report.report && report.report.basics) || { games: 0 };
+    const box = $("basics"); box.replaceChildren();
+    box.append(stat("Games analyzed", b.games || 0));
+    if (b.games) {
+      box.append(stat("Win rate", pct(b.win_rate)), stat("Avg KDA", num(b.avg_kda, 2)),
+        stat("CS / min", num(b.avg_cs_per_min)), stat("Vision / min", num(b.avg_vision_per_min, 2)));
+    }
+  }
+
+  function renderCoaching(report) {
+    const body = $("coachingBody"); body.replaceChildren();
+    if (!report) { body.textContent = "Coaching appears after your first sync finishes."; return; }
+    if (report.status === "insufficient_games") {
+      const need = report.report.games_needed;
+      body.textContent = `We found ${report.games_analyzed} Summoner's Rift games. Coaching needs at least ${need}. Play a few more and refresh.`;
+      return;
+    }
+    const intel = report.report.intelligence || {};
+    const focus = document.createElement("div"); focus.className = "focus";
+    focus.textContent = `Focus: ${intel.focus_goal || "–"}`;
+    const meta = document.createElement("p");
+    meta.textContent = `Performance index ${intel.performance_index ?? "–"}/100 · confidence ${intel.confidence || "–"} · ${intel.weekly_trend || ""}`;
+    const list = document.createElement("ul");
+    (intel.top_improvements || []).forEach((t) => { const li = document.createElement("li"); li.textContent = t; list.append(li); });
+    const feedback = document.createElement("p"); feedback.textContent = intel.ai_feedback || "";
+    body.append(focus, meta, list, feedback);
+  }
+
+  function renderMatches(matches) {
+    const tbody = $("matches"); tbody.replaceChildren();
+    matches.forEach((m) => {
+      const tr = document.createElement("tr");
+      const cells = [
+        m.win ? "W" : "L", m.champion, ROLE[m.role] || m.role || "–",
+        `${m.kills} / ${m.deaths} / ${m.assists}`, num(m.cs_per_min),
+        m.gold_diff_10 == null ? "–" : (m.gold_diff_10 > 0 ? "+" : "") + Math.round(m.gold_diff_10),
+        m.timestamp ? new Date(m.timestamp).toLocaleDateString() : "–",
+      ];
+      cells.forEach((text, i) => {
+        const td = document.createElement("td"); td.textContent = text;
+        if (i === 0) td.className = text;
+        tr.append(td);
+      });
+      tbody.append(tr);
+    });
+    if (!matches.length) {
+      const tr = document.createElement("tr"); const td = document.createElement("td");
+      td.colSpan = 7; td.textContent = "No Summoner's Rift games yet."; tr.append(td); tbody.append(tr);
+    }
+  }
+
+  async function loadResults() {
+    if (!current) return;
+    $("result").classList.remove("hidden");
+    $("playerName").textContent = current.riotId;
+    const [report, matches] = await Promise.all([
+      api(`/api/players/${current.puuid}/report`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
+      api(`/api/players/${current.puuid}/matches?limit=20`),
+    ]);
+    renderBasics(report); renderCoaching(report); renderMatches(matches.matches);
+  }
+
+  function shareUrl(player) {
+    const params = new URLSearchParams({ server: player.platform, id: `${player.game_name}-${player.tag_line}` });
+    history.replaceState(null, "", `?${params}`);
+  }
+
+  async function lookup(riotId, server) {
+    $("go").disabled = true; setStatus("Looking up player…");
+    try {
+      const data = await api("/api/players", { method: "POST", body: JSON.stringify({ riot_id: riotId, server }) });
+      current = { puuid: data.player.puuid, server, riotId: data.player.riot_id };
+      shareUrl(data.player);
+      await loadResults();
+      if (data.job && (data.job.status === "queued" || data.job.status === "running")) poll(data.job.id);
+      else setStatus("Up to date.");
+    } catch (err) { setStatus(err.message, true); }
+    finally { $("go").disabled = false; }
+  }
+
+  $("lookup").addEventListener("submit", (e) => {
+    e.preventDefault();
+    lookup($("riotId").value.trim(), $("server").value);
+  });
+
+  $("refresh").addEventListener("click", async () => {
+    if (!current) return;
+    try {
+      const data = await api(`/api/players/${current.puuid}/refresh`, { method: "POST" });
+      poll(data.job.id);
+    } catch (err) { setStatus(err.message, true); }
+  });
+
+  // Shareable links: ?server=na1&id=Name-TAG opens a player that was already synced.
+  (async () => {
+    const params = new URLSearchParams(location.search);
+    const server = params.get("server"), id = params.get("id");
+    if (!server || !id) return;
+    $("server").value = server;
+    const dash = id.lastIndexOf("-");
+    $("riotId").value = dash > 0 ? `${id.slice(0, dash)}#${id.slice(dash + 1)}` : id;
+    try {
+      const data = await api(`/api/lookup/${encodeURIComponent(server)}/${encodeURIComponent(id)}`);
+      current = { puuid: data.player.puuid, server, riotId: data.player.riot_id };
+      await loadResults();
+      const state = await api(`/api/players/${current.puuid}`);
+      if (state.job && (state.job.status === "queued" || state.job.status === "running")) poll(state.job.id);
+    } catch (_) { /* not cached yet: user can press Analyze */ }
+  })();
+</script>
+</body>
+</html>

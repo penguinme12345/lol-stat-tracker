@@ -7,7 +7,49 @@ Local-first League of Legends analytics app with:
 - Electron desktop shell UI
 - Timeline-aware contextual coaching intelligence
 
-> **Status:** being overhauled into a hosted website. The desktop app below still works in the meantime.
+> **Status:** being overhauled into a hosted website (see [Website](#website) below). The CLI and desktop app still work in the meantime.
+
+## Website
+
+`lol_stat_tracker/web/` is the hosted, multi-player version. Anyone enters a Riot ID and server; the backend
+downloads their recent games in the background, caches them in a database shared by all players, and builds a
+coaching report when the sync finishes.
+
+Run it locally (SQLite, no setup):
+
+```bash
+cp .env.example .env            # set RIOT_API_KEY
+uv run uvicorn lol_stat_tracker.web.app:app --reload
+# open http://127.0.0.1:8000
+```
+
+How it works:
+
+- **API:** `POST /api/players` (lookup + queue sync), `GET /api/jobs/{id}` (progress, queue position),
+  `GET /api/players/{puuid}/report`, `GET /api/players/{puuid}/matches`, `POST /api/players/{puuid}/refresh`.
+  Interactive docs at `/docs`.
+- **Worker:** a background thread runs one sync at a time, which keeps all users inside one Riot key's rate limit.
+  Matches are stored once (compressed) and reused for every player in them. Timelines are only downloaded for
+  Summoner's Rift games.
+- **Abuse protection:** per-IP lookup limit, a refresh cooldown per player, and duplicate syncs are merged.
+- **Database:** SQLite locally, Postgres in production (`DATABASE_URL`). Schema changes go through Alembic:
+  `uv run alembic upgrade head`; after changing models, `uv run alembic revision --autogenerate -m "..."`.
+
+### Deploying
+
+The repo includes a `Dockerfile` and a Render Blueprint (`render.yaml`): one web service plus one Postgres database,
+about $13/month on Render's smallest paid plans. A free web plan won't work because it sleeps and stops the sync
+worker.
+
+1. In Render: **New → Blueprint**, pick this repository.
+2. Set `RIOT_API_KEY` on the web service.
+3. Deploy. Migrations run automatically on start.
+
+Any host that runs a Docker image with a Postgres `DATABASE_URL` works the same way (Fly.io, Railway, etc.).
+
+**Riot key:** a development key expires every 24 hours, so it's only for testing. A public site needs a
+Production key: register the product on the Riot developer portal once the site is deployed, since Riot reviews a
+working prototype. The site already shows Riot's required legal notice and a privacy page (`/legal`).
 
 ## Python Setup
 

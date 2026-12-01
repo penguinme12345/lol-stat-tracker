@@ -169,18 +169,23 @@ class RiotClient:
     def _proxy_url(self, path: str) -> str:
         return f"{self.proxy_base_url}{path}"
 
-    def get_puuid(self, game_name: str, tag_line: str) -> str:
+    def get_account(self, game_name: str, tag_line: str) -> dict[str, Any]:
+        """Look up a Riot ID. Returns {"puuid", "gameName", "tagLine"}."""
         name = quote(game_name.strip(), safe="")
         tag = quote(tag_line.strip().lstrip("#"), safe="")
+        # account-v1 is only served from americas/europe/asia; any of them works for any player.
+        account_region = "asia" if self.region == "sea" else self.region
         if self.use_proxy:
-            url = self._proxy_url(f"/riot/account/by-riot-id/{self.region}/{name}/{tag}")
+            url = self._proxy_url(f"/riot/account/by-riot-id/{account_region}/{name}/{tag}")
         else:
-            url = f"{self._base()}/riot/account/v1/accounts/by-riot-id/{name}/{tag}"
+            url = f"https://{account_region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/{name}/{tag}"
         payload = self._request(url)
-        puuid = payload.get("puuid") if isinstance(payload, dict) else None
-        if not puuid:
+        if not isinstance(payload, dict) or not payload.get("puuid"):
             raise RiotAPIError("Missing puuid in account response.")
-        return puuid
+        return payload
+
+    def get_puuid(self, game_name: str, tag_line: str) -> str:
+        return str(self.get_account(game_name, tag_line)["puuid"])
 
     def get_match_ids_page(self, puuid: str, count: int = MATCH_IDS_PAGE_SIZE, start: int = 0) -> list[str]:
         count = max(1, min(int(count), MATCH_IDS_PAGE_SIZE))
