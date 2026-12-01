@@ -226,6 +226,21 @@ def create_app(
             _player_or_404(session, puuid)
             return {"matches": service.recent_matches(session, puuid, limit)}
 
+    @app.get("/api/players/{puuid}/champions")
+    def get_champions(puuid: str) -> dict[str, Any]:
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            return {"champions": service.champion_stats(session, puuid)}
+
+    @app.get("/api/players/{puuid}/matches/{match_id}")
+    def get_match_detail(puuid: str, match_id: str) -> dict[str, Any]:
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            detail = service.match_detail(session, puuid, match_id)
+            if detail is None:
+                raise HTTPException(status_code=404, detail="Match not found for this player.")
+            return detail
+
     @app.get("/api/players/{puuid}/report")
     def get_report(puuid: str) -> dict[str, Any]:
         with db.session() as session:

@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lol_stat_tracker.coaching_engine_v2 import generate_deep_analysis_report, generate_intelligence_report
-from lol_stat_tracker.features import _extract_row, is_supported_match
+from lol_stat_tracker.features import _extract_row, _participant_lookup, is_supported_match
 from lol_stat_tracker.insights import last_game_summary, prepare_frame, weekly_summary
 from lol_stat_tracker.riot_client import RiotAPIError, RiotClient
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
@@ -363,9 +363,177 @@ def recent_matches(session: Session, puuid: str, limit: int = 20) -> list[dict[s
         "gold_per_min",
         "damage_per_min",
         "vision_score",
+        "vision_per_min",
+        "kill_participation",
         "gold_diff_10",
+        "cs_diff_10",
+        "xp_diff_10",
+        "gold_diff_15",
+        "deaths_before_15",
     )
     return [{k: (link.features or {}).get(k) for k in keys} for link in links]
+
+
+# Champions with fewer games than this are not tagged comfort/needs practice.
+MIN_CHAMPION_GAMES_FOR_TAG = 3
+
+
+def champion_stats(session: Session, puuid: str) -> list[dict[str, Any]]:
+    """Per-champion aggregates with simple comfort / needs-practice tags relative to the player's own average."""
+    df = player_frame(session, puuid)
+    if df.empty:
+        return []
+    overall_wr = float(df["win"].mean())
+    grouped = df.groupby("champion")
+    rows: list[dict[str, Any]] = []
+    for champion, g in grouped:
+        games = int(len(g))
+        win_rate = float(g["win"].mean())
+        tag = None
+        if games >= MIN_CHAMPION_GAMES_FOR_TAG:
+            if win_rate >= overall_wr + 0.1:
+                tag = "comfort"
+            elif win_rate <= overall_wr - 0.1:
+                tag = "needs_practice"
+        roles = g["role"].value_counts()
+        rows.append(
+            {
+                "champion": str(champion),
+                "games": games,
+                "wins": int(g["win"].sum()),
+                "win_rate": win_rate,
+                "main_role": str(roles.index[0]) if not roles.empty else None,
+                "avg_kda": float(g["kda"].mean()),
+                "avg_cs_per_min": float(g["cs_per_min"].mean()),
+                "avg_damage_per_min": float(g["damage_per_min"].mean()),
+                "avg_gold_diff_10": float(g["gold_diff_10"].mean()) if "gold_diff_10" in g else None,
+                "tag": tag,
+            }
+        )
+    rows.sort(key=lambda r: (-r["games"], r["champion"]))
+    return _jsonable(rows)
+
+
+def match_detail(session: Session, puuid: str, match_id: str) -> dict[str, Any] | None:
+    """Scoreboard, the player's feature row, and per-minute lane/team curves plus key events from the timeline."""
+    link = session.get(PlayerMatch, (puuid, match_id))
+    match = session.get(Match, match_id)
+    if link is None or match is None:
+        return None
+    payload = unpack(match.payload) or {}
+    timeline = unpack(match.timeline)
+    info = payload.get("info", {})
+    participants = info.get("participants", [])
+    target, participant_id, opponent_id, *_ = _participant_lookup(participants, puuid, timeline_payload=timeline)
+    team_id = int(target.get("teamId", 0)) if target else 0
+
+    scoreboard = [
+        {
+            "participant_id": int(p.get("participantId", 0)),
+            "is_player": p.get("puuid") == puuid,
+            "is_opponent": int(p.get("participantId", 0)) == opponent_id,
+            "riot_id": f"{p.get('riotIdGameName') or p.get('summonerName') or '?'}#{p.get('riotIdTagline') or ''}".rstrip(
+                "#"
+            ),
+            "team_id": int(p.get("teamId", 0)),
+            "win": bool(p.get("win")),
+            "champion": p.get("championName"),
+            "role": p.get("teamPosition") or p.get("individualPosition") or "",
+            "kills": int(p.get("kills", 0)),
+            "deaths": int(p.get("deaths", 0)),
+            "assists": int(p.get("assists", 0)),
+            "cs": int(p.get("totalMinionsKilled", 0)) + int(p.get("neutralMinionsKilled", 0)),
+            "gold": int(p.get("goldEarned", 0)),
+            "damage": int(p.get("totalDamageDealtToChampions", 0)),
+            "vision_score": int(p.get("visionScore", 0)),
+            "items": [int(p.get(f"item{i}", 0)) for i in range(7)],
+        }
+        for p in participants
+    ]
+
+    return _jsonable(
+        {
+            "match_id": match_id,
+            "queue_id": match.queue_id,
+            "game_end_ms": match.game_end_ms,
+            "duration_min": (link.features or {}).get("duration_min"),
+            "player": (link.features or {}),
+            "team_id": team_id,
+            "scoreboard": scoreboard,
+            "timeline": _timeline_series(timeline, participant_id, opponent_id, team_id, participants),
+        }
+    )
+
+
+def _timeline_series(
+    timeline: dict[str, Any] | None,
+    participant_id: int,
+    opponent_id: int | None,
+    team_id: int,
+    participants: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not timeline:
+        return None
+    team_of = {int(p.get("participantId", 0)): int(p.get("teamId", 0)) for p in participants}
+    frames = timeline.get("info", {}).get("frames", [])
+    series = []
+    events = []
+    for frame in frames:
+        minute = round(int(frame.get("timestamp", 0)) / 60_000, 1)
+        pf = frame.get("participantFrames", {})
+
+        def stats(pid: int | None, pf=pf) -> dict[str, float]:
+            f = pf.get(str(pid), {}) if pid else {}
+            return {
+                "gold": float(f.get("totalGold", 0)),
+                "xp": float(f.get("xp", 0)),
+                "cs": float(f.get("minionsKilled", 0)) + float(f.get("jungleMinionsKilled", 0)),
+            }
+
+        me, opp = stats(participant_id), stats(opponent_id)
+        team_gold = sum(float(f.get("totalGold", 0)) for k, f in pf.items() if team_of.get(int(k)) == team_id)
+        enemy_gold = sum(float(f.get("totalGold", 0)) for k, f in pf.items() if team_of.get(int(k), team_id) != team_id)
+        series.append(
+            {
+                "minute": minute,
+                "gold": me["gold"],
+                "xp": me["xp"],
+                "cs": me["cs"],
+                "gold_diff": me["gold"] - opp["gold"] if opponent_id else None,
+                "xp_diff": me["xp"] - opp["xp"] if opponent_id else None,
+                "cs_diff": me["cs"] - opp["cs"] if opponent_id else None,
+                "team_gold_diff": team_gold - enemy_gold,
+            }
+        )
+        for ev in frame.get("events", []):
+            kind = ev.get("type")
+            t = round(int(ev.get("timestamp", 0)) / 60_000, 2)
+            if kind == "CHAMPION_KILL":
+                assists = ev.get("assistingParticipantIds") or []
+                if ev.get("killerId") == participant_id:
+                    events.append({"minute": t, "type": "kill"})
+                elif ev.get("victimId") == participant_id:
+                    events.append({"minute": t, "type": "death"})
+                elif participant_id in assists:
+                    events.append({"minute": t, "type": "assist"})
+            elif kind == "ELITE_MONSTER_KILL":
+                events.append(
+                    {
+                        "minute": t,
+                        "type": str(ev.get("monsterType", "MONSTER")).lower(),
+                        "ally": int(ev.get("killerTeamId", 0)) == team_id,
+                    }
+                )
+            elif kind == "BUILDING_KILL":
+                # teamId is the team that LOST the building.
+                events.append(
+                    {
+                        "minute": t,
+                        "type": "tower" if ev.get("buildingType") == "TOWER_BUILDING" else "inhibitor",
+                        "ally": int(ev.get("teamId", 0)) != team_id,
+                    }
+                )
+    return {"series": series, "events": events, "has_opponent": opponent_id is not None}
 
 
 def _jsonable(value: Any) -> Any:
