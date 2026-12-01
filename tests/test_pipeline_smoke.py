@@ -9,7 +9,7 @@ import pytest
 
 import lol_stat_tracker.insights as insights
 import lol_stat_tracker.train as train
-from lol_stat_tracker.api import IntelligenceResponse
+from lol_stat_tracker.api import CoachingResponse
 
 CATEGORICAL = {"champion", "role", "diff_reference", "opponent_resolution_quality"}
 
@@ -67,10 +67,8 @@ def test_train_and_reports_end_to_end(synthetic_workspace) -> None:
     assert (synthetic_workspace / "primary.pkl").exists()
 
     report = insights.intelligence_report_payload()
-    IntelligenceResponse(**report)  # matches the API contract
-    assert 0 <= report["performance_index"] <= 100
-
-    assert isinstance(insights.intelligence_deep_report_payload(), dict)
+    CoachingResponse(**report)  # matches the API contract
+    assert report["summary"]
     assert insights.last_game_payload()
     assert insights.weekly_summary_payload()
     insights.build_last_game_report()

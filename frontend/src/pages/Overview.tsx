@@ -23,7 +23,7 @@ export function Overview() {
     );
   }
 
-  const { basics, intelligence } = report.data.report;
+  const { basics, coaching } = report.data.report;
   const recent = matches.data;
   const mostPlayed = Object.entries(basics.most_played ?? {});
 
@@ -42,30 +42,38 @@ export function Overview() {
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card title="Focus for your next game" className="lg:col-span-2">
-          {intelligence ? (
+          {coaching ? (
             <div className="space-y-4">
-              <p className="text-xl font-semibold text-gold-soft">{intelligence.focus_goal}</p>
+              <p className="text-xl font-semibold text-gold-soft">
+                {coaching.focus?.headline ?? "Nothing stands out yet. Keep playing and this fills in."}
+              </p>
+              {coaching.focus && <p className="text-sm text-muted">{coaching.focus.why}</p>}
               <div className="flex flex-wrap gap-2">
-                <Badge tone="gold">{intelligence.primary_archetype}</Badge>
-                <Badge>{intelligence.momentum.label}</Badge>
-                <Badge title="How much to trust these numbers, based on sample size and model agreement">
-                  Confidence: {intelligence.confidence}
+                {coaching.focus?.progress.trend && (
+                  <Badge tone={coaching.focus.progress.trend === "improving" ? "win" : coaching.focus.progress.trend === "slipping" ? "loss" : "neutral"}>
+                    {coaching.focus.progress.trend === "improving" ? "Improving" : coaching.focus.progress.trend === "slipping" ? "Slipping" : "Steady"}
+                  </Badge>
+                )}
+                <Badge title="How much to trust the model-based numbers">
+                  Confidence: {{ high: "High", moderate: "Moderate", low: "Low" }[coaching.evidence.reliability]}
                 </Badge>
               </div>
-              <div>
-                <div className="mb-1 flex justify-between text-sm">
-                  <span className="text-muted">Performance index</span>
-                  <span className="tabular font-semibold">{intelligence.performance_index}/100</span>
+              {coaching.performance.value != null && (
+                <div>
+                  <div className="mb-1 flex justify-between text-sm">
+                    <span className="text-muted">Performance score (50 is typical for your rank)</span>
+                    <span className="tabular font-semibold">{coaching.performance.value}/100</span>
+                  </div>
+                  <ProgressBar value={coaching.performance.value} max={100} />
                 </div>
-                <ProgressBar value={intelligence.performance_index} max={100} />
-              </div>
+              )}
               <Link to="coaching" className="inline-block text-sm text-gold-soft hover:underline">
                 See full coaching →
               </Link>
             </div>
           ) : (
             <p className="text-sm text-muted">
-              Coaching starts at {report.data.report.games_needed ?? 20} Summoner's Rift games. You have{" "}
+              Coaching starts at 5 Summoner's Rift games. You have{" "}
               {report.data.games_analyzed} so far.
             </p>
           )}
@@ -93,22 +101,6 @@ export function Overview() {
           )}
         </Card>
       </div>
-
-      {intelligence && intelligence.quests.length > 0 && (
-        <Card title="Quests">
-          <ul className="grid gap-3 sm:grid-cols-3">
-            {intelligence.quests.map((q) => (
-              <li key={q.title} className="rounded-lg border border-border bg-surface-2 p-3">
-                <div className="text-sm font-medium">{q.title}</div>
-                <ProgressBar value={q.current} max={q.target} className="mt-3" />
-                <div className="tabular mt-1 text-xs text-muted">
-                  {q.current} / {q.target} {q.unit} {q.completed && "· done"}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
 
       <div>
         <div className="mb-2 flex items-center justify-between">

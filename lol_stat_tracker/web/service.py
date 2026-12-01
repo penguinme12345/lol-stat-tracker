@@ -5,21 +5,20 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from typing import Any
 
-import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from lol_stat_tracker.coaching_engine_v2 import generate_deep_analysis_report, generate_intelligence_report
 from lol_stat_tracker.features import _extract_row, _participant_lookup, is_supported_match
 from lol_stat_tracker.insights import last_game_summary, prepare_frame, weekly_summary
+from lol_stat_tracker.jsonsafe import jsonable as _jsonable
 from lol_stat_tracker.ml import winprob
 from lol_stat_tracker.riot_client import RANKED_SOLO_QUEUE_ID, RiotAPIError, RiotClient, solo_rank
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
-from lol_stat_tracker.web import ml_jobs
+from lol_stat_tracker.web import coaching_report, ml_jobs
 from lol_stat_tracker.web.models import (
     FEATURE_VERSION,
     Match,
@@ -319,46 +318,61 @@ def player_frame(session: Session, puuid: str) -> pd.DataFrame:
 
 def build_report(session: Session, puuid: str) -> PlayerReport:
     df = player_frame(session, puuid)
+    comparison = _population_comparison(session, puuid, df)
+    if len(df) < MIN_MATCHES_TO_TRAIN:
+        evidence = {
+            "reliability": "low",
+            "reasons": [f"Your own model needs {MIN_MATCHES_TO_TRAIN} games; you have {len(df)}."],
+            "games": int(len(df)),
+            "games_tested": 0,
+        }
+        coaching, explanations = (
+            coaching_report.build(session, df, None, comparison, evidence) if len(df) >= 5 else (None, {})
+        )
+        return _save_report(
+            session,
+            puuid,
+            "insufficient_games",
+            len(df),
+            {
+                "games_needed": MIN_MATCHES_TO_TRAIN,
+                "population": comparison,
+                "coaching": coaching,
+                "explanations": explanations,
+                "basics": _basic_stats(df),
+                "weekly": weekly_summary(df, {}) if not df.empty else None,
+            },
+        )
+
+    trained = fit_models(df)
+    coaching, explanations = coaching_report.build(session, df, trained, comparison, model_evidence(trained.metrics))
+    return _save_report(
+        session,
+        puuid,
+        "ready",
+        len(df),
+        {
+            "basics": _basic_stats(df),
+            "population": comparison,
+            "coaching": coaching,
+            "explanations": explanations,
+            "last_game": last_game_summary(df, trained.metrics, trained.model),
+            "weekly": weekly_summary(df, trained.metrics),
+            "model_metrics": {k: v for k, v in trained.metrics.items() if k != "evaluation"},
+        },
+    )
+
+
+def _save_report(session: Session, puuid: str, status: str, games: int, payload: dict[str, Any]) -> PlayerReport:
+    # Created only after everything is computed, so queries above can't autoflush a half-built row.
     report = session.get(PlayerReport, puuid)
     if report is None:
         report = PlayerReport(puuid=puuid)
         session.add(report)
     report.generated_at = utcnow()
-    report.games_analyzed = len(df)
-
-    if len(df) < MIN_MATCHES_TO_TRAIN:
-        report.status = "insufficient_games"
-        report.report = _jsonable(
-            {
-                "games_needed": MIN_MATCHES_TO_TRAIN,
-                "population": _population_comparison(session, puuid, df),
-                "basics": _basic_stats(df),
-                "weekly": weekly_summary(df, {}) if not df.empty else None,
-            }
-        )
-        return report
-
-    trained = fit_models(df)
-    intelligence = generate_intelligence_report(
-        df=df, metrics=trained.metrics, model=trained.model, early_model=trained.early_model
-    )
-    intelligence["evidence"] = model_evidence(trained.metrics)
-    if trained.metrics.get("reliability") == "low":
-        # "If you did X you'd win Y% more" needs a model that has shown it predicts this player's games.
-        intelligence["counterfactual_deltas"] = []
-        intelligence["model_claims_hidden"] = True
-    report.status = "ready"
-    report.report = _jsonable(
-        {
-            "basics": _basic_stats(df),
-            "population": _population_comparison(session, puuid, df),
-            "intelligence": intelligence,
-            "deep": generate_deep_analysis_report(df=df, metrics=trained.metrics, model=trained.model),
-            "last_game": last_game_summary(df, trained.metrics, trained.model),
-            "weekly": weekly_summary(df, trained.metrics),
-            "model_metrics": trained.metrics,
-        }
-    )
+    report.games_analyzed = games
+    report.status = status
+    report.report = _jsonable(payload)
     return report
 
 
@@ -536,11 +550,17 @@ def match_detail(
             "opponent_estimated": opponent_estimated,
             "scoreboard": scoreboard,
             "timeline": _timeline_series(timeline, participant_id, opponent_id, team_id, participants),
+            "explanation": _explanation(session, puuid, match_id),
             "win_probability": _win_probability(
                 session, timeline, participants, team_id, participant_id, win_model_min_games
             ),
         }
     )
+
+
+def _explanation(session: Session, puuid: str, match_id: str) -> dict[str, Any] | None:
+    report = session.get(PlayerReport, puuid)
+    return ((report.report or {}).get("explanations") or {}).get(match_id) if report else None
 
 
 def _win_probability(
@@ -642,21 +662,3 @@ def _timeline_series(
                     }
                 )
     return {"series": series, "events": events, "has_opponent": opponent_id is not None}
-
-
-def _jsonable(value: Any) -> Any:
-    """Convert numpy/pandas values (and NaN/inf) into plain JSON-safe Python."""
-    if isinstance(value, dict):
-        return {str(k): _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, (np.integer,)):
-        return int(value)
-    if isinstance(value, (np.floating, float)):
-        f = float(value)
-        return f if math.isfinite(f) else None
-    if isinstance(value, np.bool_):
-        return bool(value)
-    if isinstance(value, (pd.Timestamp, datetime)):
-        return value.isoformat()
-    return value

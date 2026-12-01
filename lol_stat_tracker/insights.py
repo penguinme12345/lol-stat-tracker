@@ -9,9 +9,8 @@ from typing import Any
 import joblib
 import pandas as pd
 
-from lol_stat_tracker.coaching_engine_v2 import generate_deep_analysis_report, generate_intelligence_report
+from lol_stat_tracker import coaching
 from lol_stat_tracker.config import (
-    EARLY_MODEL_PATH,
     LAST_GAME_REPORT_PATH,
     MATCHES_CSV_PATH,
     METRICS_PATH,
@@ -19,6 +18,7 @@ from lol_stat_tracker.config import (
     WEEKLY_REPORT_PATH,
     ensure_directories,
 )
+from lol_stat_tracker.jsonsafe import jsonable
 from lol_stat_tracker.report import render_last_game_markdown, render_weekly_markdown
 from lol_stat_tracker.train import FEATURE_COLS
 from lol_stat_tracker.win_state_analysis import compute_win_state_analytics
@@ -201,20 +201,19 @@ def _ai_feedback(
 
 
 def intelligence_report_payload() -> dict[str, Any]:
+    """Coaching from the local files (desktop CLI/API). No population data here, so no rank comparisons."""
     ensure_directories()
     df, metrics = _load_data()
-    model = joblib.load(MODEL_PATH)
-    if not EARLY_MODEL_PATH.exists():
-        raise ValueError("Early outlook model missing. Run train first.")
-    early_model = joblib.load(EARLY_MODEL_PATH)
-    return generate_intelligence_report(df=df, metrics=metrics, model=model, early_model=early_model)
-
-
-def intelligence_deep_report_payload() -> dict[str, Any]:
-    ensure_directories()
-    df, metrics = _load_data()
-    model = joblib.load(MODEL_PATH)
-    return generate_deep_analysis_report(df=df, metrics=metrics, model=model)
+    raw = {d["feature"]: d["importance"] for d in metrics.get("feature_importance", []) or []}
+    top = max(raw.values(), default=0) or 1.0
+    evidence = {
+        "reliability": metrics.get("reliability", "low"),
+        "reasons": metrics.get("reliability_reasons", []),
+        "games": metrics.get("num_matches", len(df)),
+        "games_tested": metrics.get("test_size", 0),
+    }
+    payload = coaching.build(df, None, {k: v / top for k, v in raw.items()}, None, [], evidence, None)
+    return jsonable(payload)
 
 
 def last_game_payload() -> dict[str, Any]:

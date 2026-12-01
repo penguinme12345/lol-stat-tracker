@@ -100,40 +100,63 @@ export interface Basics {
   most_played?: Record<string, number>;
 }
 
-export interface TierRating {
-  tier: string;
-  percentile: number;
-  value: number;
+export type StatFormat = "int" | "dec" | "pct" | "signed";
+
+export interface Coaching {
   summary: string;
-  tier_confidence: string;
+  performance: { value: number | null; basis: "rank" | null; text: string };
+  focus: {
+    stat: string;
+    label: string;
+    you: number;
+    target: number;
+    goal: number;
+    compare: "rank" | "wins";
+    effect: number | null;
+    headline: string;
+    why: string;
+    tip: string;
+    fmt: StatFormat;
+    direction: 1 | -1;
+    progress: {
+      series: { game: number; value: number | null }[];
+      recent: number | null;
+      previous: number | null;
+      trend: "improving" | "slipping" | "steady" | null;
+    };
+  } | null;
+  strengths: { stat: string; better_than_pct: number; text: string }[];
+  weaknesses: { stat: string; better_than_pct: number; text: string }[];
+  form: { last: number[]; wins: number; games: number; streak: number; streak_kind: "win" | "loss"; text: string };
+  what_ifs: { stat: string; from: number; to: number; win_rate_delta: number; text: string }[];
+  personal_adjustment: {
+    expected_win_rate: number;
+    actual_win_rate: number;
+    gap: number;
+    low: number;
+    high: number;
+    games: number;
+    text: string;
+  } | null;
+  evidence: Partial<ModelEvidence> & { reliability: ModelEvidence["reliability"]; reasons: string[] };
+  model_source: "population" | "personal" | null;
 }
 
-export interface Intelligence {
-  performance_index: number;
-  confidence: string;
-  early_outlook: number;
-  post_game_model_score: number;
-  context_bucket: string;
-  context_sample_size: number;
-  focus_goal: string;
-  top_improvements: string[];
-  weekly_trend: string;
-  ai_feedback: string;
-  overall_form: { score: number; tier: string };
-  primary_archetype: string;
-  secondary_archetypes: string[];
-  player_tags: { name: string; emoji?: string; reason?: string; expires_in_games?: number | null }[];
-  tier_ratings: Record<string, TierRating>;
-  behavioral_dimensions: Record<string, number>;
-  contribution_pct: { feature: string; impact_pct: number; direction: string }[];
-  counterfactual_deltas: { feature: string; from: number; to: number; win_rate_delta_pct: number }[];
-  niche_improvements: string[];
-  context_warning: string | null;
-  quests: { title: string; current: number; target: number; unit: string; completed: boolean }[];
-  quest_progress: { completed: number; total: number };
-  momentum: { label: string; reason: string };
-  evidence?: ModelEvidence;
-  model_claims_hidden?: boolean;
+export interface ExplanationFactor {
+  feature: string;
+  label: string;
+  value: number | null;
+  typical: number | null;
+  value_text: string;
+  typical_text: string;
+  /** Contribution to the win chance on the model's log-odds scale. */
+  impact: number;
+}
+
+export interface GameExplanation {
+  source: "population" | "personal";
+  helped: ExplanationFactor[];
+  hurt: ExplanationFactor[];
 }
 
 export interface WinState {
@@ -151,9 +174,8 @@ export interface ReportResponse {
     basics: Basics;
     population?: PopulationComparison | null;
     games_needed?: number;
-    intelligence?: Intelligence;
+    coaching?: Coaching | null;
     weekly?: { win_state: WinState; leaks: string[] } | null;
-    deep?: { generative_breakdown?: { executive_summary?: string; inferences?: string[] } };
     model_metrics?: { num_matches: number; accuracy: number; roc_auc: number | null };
   };
 }
@@ -206,6 +228,7 @@ export interface MatchDetail {
   scoreboard: ScoreboardRow[];
   timeline: { series: TimelinePoint[]; events: TimelineEvent[]; has_opponent: boolean } | null;
   win_probability: WinProbability;
+  explanation: GameExplanation | null;
 }
 
 export interface Interval {
