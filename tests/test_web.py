@@ -142,7 +142,11 @@ def env(tmp_path):
         trust_proxy_headers=False,
         allowed_origins=(),
     )
-    app = create_app(settings=settings, db=db, client_factory=lambda region: fake, start_worker=False)
+    ui = tmp_path / "ui"
+    (ui / "assets").mkdir(parents=True)
+    (ui / "index.html").write_text("<title>LoL Coach Tracker</title>")
+    (ui / "assets" / "app.js").write_text("console.log(1)")
+    app = create_app(settings=settings, db=db, client_factory=lambda region: fake, start_worker=False, ui_dir=ui)
     with TestClient(app) as client:
         yield client, app, fake, db
 
@@ -152,10 +156,15 @@ def run_worker(app) -> None:
         pass
 
 
-def test_homepage_and_legal_served(env) -> None:
+def test_single_page_app_served(env) -> None:
     client, *_ = env
     assert "LoL Coach Tracker" in client.get("/").text
-    assert "isn't endorsed by Riot Games" in client.get("/legal").text
+    # Client-side routes fall back to index.html; assets are served as files; unknown API paths stay 404.
+    assert "LoL Coach Tracker" in client.get("/p/na1/Tester-NA1/matches").text
+    assert client.get("/assets/app.js").text == "console.log(1)"
+    assert client.get("/api/nope").status_code == 404
+    assert client.get("/../../etc/passwd").status_code in {200, 404}
+    assert "root:" not in client.get("/..%2F..%2Fetc%2Fpasswd").text
 
 
 def test_full_lookup_sync_and_report(env) -> None:

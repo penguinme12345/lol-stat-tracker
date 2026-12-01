@@ -34,7 +34,8 @@ from lol_stat_tracker.web.worker import SyncWorker
 
 logger = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).parent / "static"
+# Built React app (frontend/ -> `npm run build`). Missing in a backend-only checkout.
+UI_DIR = Path(__file__).parent / "ui"
 
 
 class LookupRequest(BaseModel):
@@ -97,6 +98,7 @@ def create_app(
     db: Database | None = None,
     client_factory: service.ClientFactory | None = None,
     start_worker: bool | None = None,
+    ui_dir: Path | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     db = db or Database(settings.database_url)
@@ -255,12 +257,29 @@ def create_app(
                 "report": report.report,
             }
 
-    @app.get("/legal", include_in_schema=False)
-    def legal() -> FileResponse:
-        return FileResponse(STATIC_DIR / "legal.html")
-
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    _mount_ui(app, ui_dir or UI_DIR)
     return app
+
+
+def _mount_ui(app: FastAPI, ui_dir: Path) -> None:
+    """Serve the single-page app: real files from the build, index.html for every other non-API path."""
+    index = ui_dir / "index.html"
+    if (ui_dir / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=ui_dir / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        if not index.exists():
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "The web UI isn't built. Run `npm run build` in frontend/."},
+            )
+        candidate = (ui_dir / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(ui_dir.resolve()):
+            return FileResponse(candidate)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 # Entry point for uvicorn/gunicorn: `uvicorn lol_stat_tracker.web.app:app`

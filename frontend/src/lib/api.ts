@@ -1,0 +1,229 @@
+// Typed client for the FastAPI backend (lol_stat_tracker/web/app.py).
+
+export type JobStatus = "queued" | "running" | "done" | "failed";
+
+export interface Player {
+  puuid: string;
+  game_name: string;
+  tag_line: string;
+  riot_id: string;
+  platform: string;
+  region: string;
+  last_synced_at: string | null;
+}
+
+export interface Job {
+  id: number;
+  puuid: string;
+  status: JobStatus;
+  total: number;
+  done: number;
+  new_matches: number;
+  message: string;
+  error: string | null;
+  queue_position: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface MatchRow {
+  match_id: string;
+  timestamp: number;
+  queue_id: number;
+  duration_min: number;
+  champion: string;
+  role: string;
+  win: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  kda: number;
+  cs_per_min: number;
+  gold_per_min: number;
+  damage_per_min: number;
+  vision_score: number;
+  vision_per_min: number;
+  kill_participation: number;
+  gold_diff_10: number | null;
+  cs_diff_10: number | null;
+  xp_diff_10: number | null;
+  gold_diff_15: number | null;
+  deaths_before_15: number | null;
+}
+
+export interface ChampionStat {
+  champion: string;
+  games: number;
+  wins: number;
+  win_rate: number;
+  main_role: string | null;
+  avg_kda: number;
+  avg_cs_per_min: number;
+  avg_damage_per_min: number;
+  avg_gold_diff_10: number | null;
+  tag: "comfort" | "needs_practice" | null;
+}
+
+export interface Basics {
+  games: number;
+  win_rate?: number;
+  avg_kda?: number;
+  avg_cs_per_min?: number;
+  avg_vision_per_min?: number;
+  most_played?: Record<string, number>;
+}
+
+export interface TierRating {
+  tier: string;
+  percentile: number;
+  value: number;
+  summary: string;
+  tier_confidence: string;
+}
+
+export interface Intelligence {
+  performance_index: number;
+  confidence: string;
+  early_outlook: number;
+  post_game_model_score: number;
+  context_bucket: string;
+  context_sample_size: number;
+  focus_goal: string;
+  top_improvements: string[];
+  weekly_trend: string;
+  ai_feedback: string;
+  overall_form: { score: number; tier: string };
+  primary_archetype: string;
+  secondary_archetypes: string[];
+  player_tags: { name: string; emoji?: string; reason?: string; expires_in_games?: number | null }[];
+  tier_ratings: Record<string, TierRating>;
+  behavioral_dimensions: Record<string, number>;
+  contribution_pct: { feature: string; impact_pct: number; direction: string }[];
+  counterfactual_deltas: { feature: string; from: number; to: number; win_rate_delta_pct: number }[];
+  niche_improvements: string[];
+  context_warning: string | null;
+  quests: { title: string; current: number; target: number; unit: string; completed: boolean }[];
+  quest_progress: { completed: number; total: number };
+  momentum: { label: string; reason: string };
+}
+
+export interface WinState {
+  lead_conversion_rate: number;
+  comeback_rate: number;
+  throw_rate: number;
+  snowball_strength: number;
+}
+
+export interface ReportResponse {
+  status: "ready" | "insufficient_games";
+  games_analyzed: number;
+  generated_at: string;
+  report: {
+    basics: Basics;
+    games_needed?: number;
+    intelligence?: Intelligence;
+    weekly?: { win_state: WinState; leaks: string[] } | null;
+    deep?: { generative_breakdown?: { executive_summary?: string; inferences?: string[] } };
+    model_metrics?: { num_matches: number; accuracy: number; roc_auc: number | null };
+  };
+}
+
+export interface ScoreboardRow {
+  participant_id: number;
+  is_player: boolean;
+  is_opponent: boolean;
+  riot_id: string;
+  team_id: number;
+  win: boolean;
+  champion: string;
+  role: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  cs: number;
+  gold: number;
+  damage: number;
+  vision_score: number;
+  items: number[];
+}
+
+export interface TimelinePoint {
+  minute: number;
+  gold: number;
+  xp: number;
+  cs: number;
+  gold_diff: number | null;
+  xp_diff: number | null;
+  cs_diff: number | null;
+  team_gold_diff: number;
+}
+
+export interface TimelineEvent {
+  minute: number;
+  type: string;
+  ally?: boolean;
+}
+
+export interface MatchDetail {
+  match_id: string;
+  queue_id: number;
+  game_end_ms: number;
+  duration_min: number;
+  player: Partial<MatchRow> & Record<string, unknown>;
+  team_id: number;
+  scoreboard: ScoreboardRow[];
+  timeline: { series: TimelinePoint[]; events: TimelineEvent[]; has_opponent: boolean } | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public retryAfter?: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
+  let body: unknown = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* empty body */
+  }
+  if (!res.ok) {
+    const detail = (body as { detail?: unknown } | null)?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((d: { msg?: string }) => d.msg ?? "").join("; ")
+          : `Request failed (${res.status})`;
+    const retry = Number(res.headers.get("Retry-After")) || undefined;
+    throw new ApiError(message, res.status, retry);
+  }
+  return body as T;
+}
+
+export const api = {
+  lookup: (riotId: string, server: string) =>
+    request<{ player: Player; job: Job | null }>("/api/players", {
+      method: "POST",
+      body: JSON.stringify({ riot_id: riotId, server }),
+    }),
+  findCached: (server: string, slug: string) =>
+    request<{ player: Player }>(`/api/lookup/${encodeURIComponent(server)}/${encodeURIComponent(slug)}`),
+  player: (puuid: string) => request<{ player: Player; job: Job | null }>(`/api/players/${puuid}`),
+  refresh: (puuid: string) => request<{ job: Job }>(`/api/players/${puuid}/refresh`, { method: "POST" }),
+  job: (id: number) => request<Job>(`/api/jobs/${id}`),
+  matches: (puuid: string, limit = 20) =>
+    request<{ matches: MatchRow[] }>(`/api/players/${puuid}/matches?limit=${limit}`),
+  match: (puuid: string, matchId: string) =>
+    request<MatchDetail>(`/api/players/${puuid}/matches/${encodeURIComponent(matchId)}`),
+  champions: (puuid: string) => request<{ champions: ChampionStat[] }>(`/api/players/${puuid}/champions`),
+  report: (puuid: string) => request<ReportResponse>(`/api/players/${puuid}/report`),
+};
+
+export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";

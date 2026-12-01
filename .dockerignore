@@ -9,3 +9,5 @@ docs
 tests
 **/__pycache__
 .env
+frontend/node_modules
+lol_stat_tracker/web/ui
