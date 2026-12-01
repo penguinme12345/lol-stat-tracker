@@ -89,10 +89,15 @@ def needs_training(session: Session, min_rows: int) -> bool:
     if size < min_rows:
         return False
     row = registry.active_row(session, population.BENCHMARK_NAME, population.POPULATION_VERSION)
-    return row is None or size >= row.n_games * RETRAIN_GROWTH
+    if row is None:
+        return True
+    # Training reads at most max_rows, so compare with the stored total at training time, not the rows used.
+    stored_then = int((row.metrics or {}).get("stored_rows") or row.n_games)
+    return size >= stored_then * RETRAIN_GROWTH
 
 
 def train(session: Session, max_rows: int) -> bool:
+    stored = population_size(session)
     frame = load_frame(session, max_rows)
     if frame.empty:
         return False
@@ -103,7 +108,7 @@ def train(session: Session, max_rows: int) -> bool:
         benchmarks,
         population.POPULATION_VERSION,
         int(len(frame)),
-        {"buckets": {k: v["rows"] for k, v in benchmarks["buckets"].items()}},
+        {"buckets": {k: v["rows"] for k, v in benchmarks["buckets"].items()}, "stored_rows": stored},
     )
     models, metrics = population.fit_role_models(frame)
     if models:

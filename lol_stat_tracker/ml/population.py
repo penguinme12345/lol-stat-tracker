@@ -13,13 +13,17 @@ import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
-from lol_stat_tracker.ml.evaluation import bootstrap_metrics, calibration_bins, expected_calibration_error
+from lol_stat_tracker.ml.evaluation import (
+    bootstrap_metrics,
+    calibration_bins,
+    expected_calibration_error,
+    heldout_permutation_importance,
+)
 from lol_stat_tracker.train import CATEGORICAL_COLS, FEATURE_COLS
 
 MODEL_NAME = "population_win"
@@ -102,19 +106,6 @@ def prepare(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def _importance(model: Pipeline, x: pd.DataFrame, y: np.ndarray, max_rows: int = 3000) -> list[dict[str, float]]:
-    if len(x) > max_rows:
-        idx = np.random.default_rng(0).choice(len(x), max_rows, replace=False)
-        x, y = x.iloc[idx], y[idx]
-    result = permutation_importance(model, x, y, n_repeats=3, random_state=0, scoring="neg_brier_score")
-    pairs = [
-        {"feature": f, "importance": float(max(s, 0.0))}
-        for f, s in zip(POPULATION_FEATURES, result.importances_mean, strict=True)
-    ]
-    pairs.sort(key=lambda p: p["importance"], reverse=True)
-    return [p for p in pairs if p["importance"] > 0][:15]
-
-
 def fit_role_models(frame: pd.DataFrame, n_splits: int = 5) -> tuple[dict[str, Pipeline], dict[str, Any]]:
     """One model per role with enough rows, each cross-validated grouped by game against a gold-only baseline."""
     frame = prepare(frame)
@@ -129,7 +120,8 @@ def fit_role_models(frame: pd.DataFrame, n_splits: int = 5) -> tuple[dict[str, P
         p_model = np.zeros(len(part))
         p_base = np.zeros(len(part))
         gold = part[["gold_diff_15"]].astype(float)
-        for train_idx, test_idx in GroupKFold(n_splits=n_splits).split(x, y, groups):
+        folds = list(GroupKFold(n_splits=n_splits).split(x, y, groups))
+        for train_idx, test_idx in folds:
             p_model[test_idx] = (
                 make_role_model().fit(x.iloc[train_idx], y[train_idx]).predict_proba(x.iloc[test_idx])[:, 1]
             )
@@ -149,9 +141,23 @@ def fit_role_models(frame: pd.DataFrame, n_splits: int = 5) -> tuple[dict[str, P
             "beats_baseline": bool(scored["brier"].value < base["brier"].value),
             "calibration": calibration_bins(y, p_model, n_bins=10),
             "calibration_error": expected_calibration_error(y, p_model, n_bins=10),
-            "drivers": _importance(model, x, y),
+            # Held-out importance on a subsample of folds/rows keeps this affordable on large populations.
+            "drivers": heldout_permutation_importance(
+                make_role_model, x, y, POPULATION_FEATURES, _subsample(folds, 3000), n_repeats=2
+            )[:15],
         }
     return models, metrics
+
+
+def _subsample(folds: list[tuple[np.ndarray, np.ndarray]], max_test_rows: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Use two folds, with at most max_test_rows unseen rows between them."""
+    rng = np.random.default_rng(0)
+    picked = folds[:2]
+    per_fold = max_test_rows // max(len(picked), 1)
+    return [
+        (train, test if len(test) <= per_fold else np.sort(rng.choice(test, per_fold, replace=False)))
+        for train, test in picked
+    ]
 
 
 def build_benchmarks(frame: pd.DataFrame) -> dict[str, Any]:
