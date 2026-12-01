@@ -19,6 +19,9 @@ services:
         value: "120"
       - key: LOOKUPS_PER_IP_PER_MINUTE
         value: "10"
+      # Render puts one proxy in front of the app; without this every visitor shares one rate limit.
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
       # Optional AI write-up: set AI_WRITEUP to "1" and add an Anthropic API key to turn it on.
       - key: AI_WRITEUP
         value: "0"
