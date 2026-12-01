@@ -19,6 +19,11 @@ services:
         value: "120"
       - key: LOOKUPS_PER_IP_PER_MINUTE
         value: "10"
+      # Optional AI write-up: set AI_WRITEUP to "1" and add an Anthropic API key to turn it on.
+      - key: AI_WRITEUP
+        value: "0"
+      - key: ANTHROPIC_API_KEY
+        sync: false
 
 databases:
   - name: lol-coach-tracker-db

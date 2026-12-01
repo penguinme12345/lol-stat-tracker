@@ -7,6 +7,7 @@ license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.20",
+    "anthropic>=2.15.0",
     "fastapi>=0.165,<1",
     "joblib>=1.6",
     "lightgbm>=4.7",

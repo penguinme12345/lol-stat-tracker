@@ -248,5 +248,12 @@ either a direct comparison or comes from a model that passed its held-out tests:
   coefficient times centered value for the logistic model), limited to readable stats and only where the stat agrees
   (a factor can't "help" when it was worse than typical).
 
+**AI write-up** (`web/writeup.py`, optional and off by default). With `AI_WRITEUP=1` and `ANTHROPIC_API_KEY` set,
+the Coaching page shows a "Write it up for me" button. Claude gets only the finished coaching numbers as JSON, never
+raw games, and is told to explain those and nothing else. Any reply that mentions a number that isn't in that JSON is
+thrown away. Each report gets at most one write-up, stored with the report until the next sync, and
+`AI_WRITEUPS_PER_DAY` (default 200) caps new ones site-wide. Each write-up is one request of about 1,500 tokens in
+and well under 1,000 out, so even 200 a day on the default model is a few dollars at most.
+
 Match detail uses it for the win-chance curve and for "moments that swung it": each event's effect is the model's
 estimate with and without that one event at that moment.

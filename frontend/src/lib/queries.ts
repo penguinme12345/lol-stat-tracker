@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api } from "./api";
 
 // All per-player data lives under ["p", puuid, ...] so a finished sync can invalidate it in one go.
@@ -24,3 +24,12 @@ export const useChampions = (puuid: string) =>
 
 export const useMatchDetail = (puuid: string, matchId: string) =>
   useQuery({ queryKey: ["p", puuid, "match", matchId], queryFn: () => api.match(puuid, matchId) });
+
+/** Asks for the AI write-up of the current report; the server stores it, so the report is refetched afterwards. */
+export function useWriteup(puuid: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.writeup(puuid),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["p", puuid, "report"] }),
+  });
+}
