@@ -63,3 +63,28 @@ def test_resolve_target_puuid_prefers_common_intersection(monkeypatch, tmp_path:
     ]
 
     assert _resolve_target_puuid(matches) == target
+
+
+def _match(queue_id: int = 420, duration: int = 1800, early_surrender: bool = False) -> dict:
+    return {
+        "metadata": {"matchId": "NA1_1", "participants": ["p"]},
+        "info": {
+            "queueId": queue_id,
+            "gameDuration": duration,
+            "gameEndTimestamp": 1_700_000_000_000,
+            "participants": [{"puuid": "p", "gameEndedInEarlySurrender": early_surrender}],
+        },
+    }
+
+
+def test_supported_match_keeps_rift_games() -> None:
+    assert features.is_supported_match(_match(420))
+    assert features.is_supported_match(_match(440))
+    assert features.is_supported_match(_match(400))
+
+
+def test_supported_match_skips_other_modes_and_remakes() -> None:
+    assert not features.is_supported_match(_match(450))  # ARAM
+    assert not features.is_supported_match(_match(1700))  # Arena
+    assert not features.is_supported_match(_match(420, duration=200))  # remake
+    assert not features.is_supported_match(_match(420, early_surrender=True))

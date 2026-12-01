@@ -8,6 +8,7 @@ from pathlib import Path
 import joblib
 import pandas as pd
 from lightgbm import LGBMClassifier
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.inspection import permutation_importance
@@ -137,7 +138,8 @@ EARLY_FEATURE_COLS = [
 ]
 
 
-def _load_matches(path: Path = MATCHES_CSV_PATH) -> pd.DataFrame:
+def _load_matches(path: Path | None = None) -> pd.DataFrame:
+    path = path or MATCHES_CSV_PATH
     if not path.exists():
         raise ValueError("Dataset not found. Run build-dataset first.")
     df = pd.read_csv(path).sort_values("timestamp").reset_index(drop=True)
@@ -227,7 +229,7 @@ def train_win_model() -> str:
     except TypeError:
         fallback = Pipeline(
             steps=[
-                ("preprocess", preprocess),
+                ("preprocess", clone(preprocess)),
                 ("hgb", HistGradientBoostingClassifier(max_depth=6, learning_rate=0.08, random_state=42)),
             ]
         )
@@ -253,7 +255,7 @@ def train_win_model() -> str:
 
     rf_baseline = Pipeline(
         steps=[
-            ("preprocess", preprocess),
+            ("preprocess", clone(preprocess)),
             ("rf", RandomForestClassifier(n_estimators=300, random_state=42, n_jobs=-1)),
         ]
     )

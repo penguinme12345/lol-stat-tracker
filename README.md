@@ -7,11 +7,19 @@ Local-first League of Legends analytics app with:
 - Electron desktop shell UI
 - Timeline-aware contextual coaching intelligence
 
+> **Status:** being overhauled into a hosted website. The desktop app below still works in the meantime.
+
 ## Python Setup
 
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+
 ```bash
-python -m pip install -r requirements.txt
+uv sync               # install runtime + dev dependencies into .venv
+uv run pytest         # run tests
+uv run ruff check .   # lint
 ```
+
+(`pip install -r requirements.txt` still works for runtime-only installs.)
 
 Copy `.env.example` to `.env` and set:
 
@@ -23,13 +31,15 @@ Copy `.env.example` to `.env` and set:
 ## CLI Usage
 
 ```bash
-python main.py ingest --game-name "<gameName>" --tag-line "<tagLine>" --region americas --count 100
+python main.py ingest --game-name "<gameName>" --tag-line "<tagLine>" --region na1 --count 100
 python main.py build-dataset
 python main.py train
 python main.py report
 ```
 
-`ingest` now fetches and caches both match payloads and Riot timeline payloads.
+`ingest` fetches and caches match and timeline payloads. `--region` takes a server (`na1`, `euw1`, `kr`, `oc1`, ...) or a routing region (`americas`, `europe`, `asia`, `sea`). Counts above 100 are paged automatically.
+
+Only Summoner's Rift games (Ranked Solo/Flex, Draft, Blind, Quickplay, Swiftplay) are used for training. ARAM, Arena, other modes and remakes are skipped.
 
 ## FastAPI Backend
 
@@ -53,7 +63,7 @@ Endpoints:
 {
   "game_name": "Username",
   "tag_line": "NA1",
-  "region": "americas",
+  "region": "na1",
   "count": 100
 }
 ```
@@ -98,7 +108,8 @@ Security notes:
 
 - Proxy never returns Riot API key.
 - Proxy requires `Authorization: Bearer <token>`.
-- Proxy applies simple IP rate limiting.
+- Proxy applies simple IP rate limiting. Set `TRUST_PROXY_HEADERS=1` when it runs behind a load balancer.
+- Proxy only forwards to known Riot regions and validates match ids and PUUIDs.
 - Keep `RIOT_API_KEY` only on server, never in installer or repo.
 
 ## Electron Desktop Shell
@@ -143,8 +154,8 @@ RIOT_API_KEY=RGAPI-...
 - Raw timelines: `data/raw/timelines/*.json`
 - Manifest: `data/raw/manifest.json`
 - Processed dataset: `data/processed/matches.csv`
-- Model: `models/win_rf.pkl`
-- Metrics: `models/win_rf_metrics.json`
+- Models: `models/win_primary.pkl` (LightGBM), `models/win_rf_baseline.pkl`, `models/win_early.pkl`
+- Metrics: `models/win_rf_metrics.json`, `models/win_early_metrics.json`
 - Reports:
   - `reports/last_game_report.md`
   - `reports/weekly_summary.md`

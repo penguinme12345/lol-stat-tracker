@@ -11,6 +11,7 @@ import uvicorn
 from lol_stat_tracker.features import build_dataset
 from lol_stat_tracker.ingest import ingest_matches
 from lol_stat_tracker.insights import build_last_game_report, build_weekly_summary
+from lol_stat_tracker.riot_client import resolve_region
 from lol_stat_tracker.train import train_win_model
 
 
@@ -55,7 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser = subparsers.add_parser("ingest", help="Download match data from Riot API")
     ingest_parser.add_argument("--game-name", required=True, help="Riot game name")
     ingest_parser.add_argument("--tag-line", required=True, help="Riot tagline")
-    ingest_parser.add_argument("--region", default="americas", choices=["americas", "europe", "asia"])
+    ingest_parser.add_argument(
+        "--region",
+        default="americas",
+        type=resolve_region,
+        help="Routing region (americas, europe, asia, sea) or server (na1, euw1, oc1, ...)",
+    )
     ingest_parser.add_argument("--api-key", default=None, help="Override RIOT_API_KEY env value")
     ingest_parser.add_argument("--count", type=int, default=100, help="Number of recent matches to fetch")
     ingest_parser.set_defaults(func=cmd_ingest)
