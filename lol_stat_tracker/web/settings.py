@@ -38,6 +38,10 @@ class Settings:
     run_worker: bool = field(default_factory=lambda: os.getenv("RUN_WORKER", "1").strip() not in {"0", "false", "no"})
     # Number of reverse proxies in front of the app (Render, Fly, Railway: 1). 0 = use the socket address.
     trusted_proxy_hops: int = field(default_factory=lambda: _int("TRUSTED_PROXY_HOPS", 0))
+    # The win-chance model trains once this many games with timelines are cached, and retrains as that grows.
+    win_model_min_games: int = field(default_factory=lambda: _int("WIN_MODEL_MIN_GAMES", 150))
+    # Most recent games used to train it, which bounds memory and training time.
+    win_model_max_games: int = field(default_factory=lambda: _int("WIN_MODEL_MAX_GAMES", 4000))
     allowed_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip())
     )

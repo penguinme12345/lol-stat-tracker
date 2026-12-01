@@ -808,6 +808,9 @@ def generate_intelligence_report(
         int(len(context_df)),
         float(metrics.get("model_agreement", 1.0)),
     )
+    if metrics.get("reliability"):
+        # Cross-validated verdict from lol_stat_tracker.ml.evaluation wins over the old AUC thresholds.
+        confidence = {"high": "High", "moderate": "Moderate"}.get(str(metrics["reliability"]), "Low")
     ai_feedback = _build_narrative(
         performance_index=performance_index,
         confidence=confidence,

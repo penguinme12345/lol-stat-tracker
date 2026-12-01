@@ -118,7 +118,13 @@ def create_app(
     settings = settings or get_settings()
     db = db or Database(settings.database_url)
     client_factory = client_factory or default_client_factory(settings)
-    worker = SyncWorker(db, client_factory, settings.sync_match_count)
+    worker = SyncWorker(
+        db,
+        client_factory,
+        settings.sync_match_count,
+        win_model_min_games=settings.win_model_min_games,
+        win_model_max_games=settings.win_model_max_games,
+    )
     run_worker = settings.run_worker if start_worker is None else start_worker
     lookup_limiter = IpRateLimiter(settings.lookups_per_ip_per_minute)
 
@@ -252,7 +258,7 @@ def create_app(
     def get_match_detail(puuid: str, match_id: str) -> dict[str, Any]:
         with db.session() as session:
             _player_or_404(session, puuid)
-            detail = service.match_detail(session, puuid, match_id)
+            detail = service.match_detail(session, puuid, match_id, settings.win_model_min_games)
             if detail is None:
                 raise HTTPException(status_code=404, detail="Match not found for this player.")
             return detail

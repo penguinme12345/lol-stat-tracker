@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 from lol_stat_tracker.coaching_engine_v2 import generate_deep_analysis_report, generate_intelligence_report
 from lol_stat_tracker.features import _extract_row, _participant_lookup, is_supported_match
 from lol_stat_tracker.insights import last_game_summary, prepare_frame, weekly_summary
+from lol_stat_tracker.ml import winprob
 from lol_stat_tracker.riot_client import RiotAPIError, RiotClient
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
+from lol_stat_tracker.web import ml_jobs
 from lol_stat_tracker.web.models import (
     FEATURE_VERSION,
     Match,
@@ -311,13 +313,19 @@ def build_report(session: Session, puuid: str) -> PlayerReport:
         return report
 
     trained = fit_models(df)
+    intelligence = generate_intelligence_report(
+        df=df, metrics=trained.metrics, model=trained.model, early_model=trained.early_model
+    )
+    intelligence["evidence"] = model_evidence(trained.metrics)
+    if trained.metrics.get("reliability") == "low":
+        # "If you did X you'd win Y% more" needs a model that has shown it predicts this player's games.
+        intelligence["counterfactual_deltas"] = []
+        intelligence["model_claims_hidden"] = True
     report.status = "ready"
     report.report = _jsonable(
         {
             "basics": _basic_stats(df),
-            "intelligence": generate_intelligence_report(
-                df=df, metrics=trained.metrics, model=trained.model, early_model=trained.early_model
-            ),
+            "intelligence": intelligence,
             "deep": generate_deep_analysis_report(df=df, metrics=trained.metrics, model=trained.model),
             "last_game": last_game_summary(df, trained.metrics, trained.model),
             "weekly": weekly_summary(df, trained.metrics),
@@ -325,6 +333,26 @@ def build_report(session: Session, puuid: str) -> PlayerReport:
         }
     )
     return report
+
+
+def model_evidence(metrics: dict[str, Any]) -> dict[str, Any]:
+    """What the coaching is based on, in a shape the UI can show next to every model-driven number."""
+    evaluation = metrics.get("evaluation") or {}
+    return {
+        "reliability": metrics.get("reliability", "low"),
+        "reasons": metrics.get("reliability_reasons", []),
+        "games": metrics.get("num_matches", 0),
+        "games_tested": evaluation.get("n_scored", 0),
+        "method": evaluation.get("method"),
+        "model": metrics.get("primary_model"),
+        "auc": (evaluation.get("metrics") or {}).get("roc_auc"),
+        "accuracy": (evaluation.get("metrics") or {}).get("accuracy"),
+        "brier": (evaluation.get("metrics") or {}).get("brier"),
+        "baseline_brier": {
+            name: (m.get("brier") or {}).get("value") for name, m in (evaluation.get("baselines") or {}).items()
+        },
+        "calibration": evaluation.get("calibration", []),
+    }
 
 
 def _basic_stats(df: pd.DataFrame) -> dict[str, Any]:
@@ -414,7 +442,9 @@ def champion_stats(session: Session, puuid: str) -> list[dict[str, Any]]:
     return _jsonable(rows)
 
 
-def match_detail(session: Session, puuid: str, match_id: str) -> dict[str, Any] | None:
+def match_detail(
+    session: Session, puuid: str, match_id: str, win_model_min_games: int = winprob.MIN_GAMES
+) -> dict[str, Any] | None:
     """Scoreboard, the player's feature row, and per-minute lane/team curves plus key events from the timeline."""
     link = session.get(PlayerMatch, (puuid, match_id))
     match = session.get(Match, match_id)
@@ -466,8 +496,41 @@ def match_detail(session: Session, puuid: str, match_id: str) -> dict[str, Any] 
             "opponent_estimated": opponent_estimated,
             "scoreboard": scoreboard,
             "timeline": _timeline_series(timeline, participant_id, opponent_id, team_id, participants),
+            "win_probability": _win_probability(
+                session, timeline, participants, team_id, participant_id, win_model_min_games
+            ),
         }
     )
+
+
+def _win_probability(
+    session: Session,
+    timeline: dict[str, Any] | None,
+    participants: list[dict[str, Any]],
+    team_id: int,
+    participant_id: int,
+    min_games: int,
+) -> dict[str, Any]:
+    loaded = ml_jobs.load_win_probability(session)
+    if loaded is None:
+        return {"available": False, "games_cached": ml_jobs.timeline_game_count(session), "games_needed": min_games}
+    if not timeline or not participant_id:
+        return {"available": False, "reason": "no_timeline"}
+    model, row = loaded
+    curve = winprob.game_curve(model, timeline, participants, team_id, participant_id)
+    metrics = row.metrics or {}
+    return {
+        "available": True,
+        **curve,
+        "model": {
+            "games": row.n_games,
+            "trained_at": row.trained_at,
+            "kind": metrics.get("model"),
+            "brier": (metrics.get("metrics") or {}).get("brier"),
+            "auc": (metrics.get("metrics") or {}).get("roc_auc"),
+            "calibration_error": metrics.get("calibration_error"),
+        },
+    }
 
 
 def _timeline_series(

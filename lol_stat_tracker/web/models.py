@@ -101,3 +101,19 @@ class PlayerReport(Base):
     games_analyzed: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(32), default="ready")  # ready|insufficient_games
     report: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class MLModel(Base):
+    """A trained model shared by every player (e.g. the timeline win-probability model), with its test metrics."""
+
+    __tablename__ = "ml_models"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), index=True)
+    feature_version: Mapped[int] = mapped_column(Integer)
+    trained_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    n_games: Mapped[int] = mapped_column(Integer, default=0)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # joblib dump, zlib-compressed. Only ever written by our own trainer, never from user input.
+    blob: Mapped[bytes] = mapped_column(LargeBinary)
+    active: Mapped[bool] = mapped_column(default=True)

@@ -2,6 +2,7 @@ import { Info } from "lucide-react";
 import { Badge, Card, EmptyState, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
 import { featureLabel, num } from "../lib/format";
 import { useReport } from "../lib/queries";
+import type { ModelEvidence } from "../lib/api";
 import { usePlayer } from "./PlayerLayout";
 
 const TIER_LABELS: Record<string, string> = {
@@ -41,20 +42,11 @@ export function Coaching() {
       </EmptyState>
     );
   }
-  const metrics = report.data.report.model_metrics;
   const lowConfidence = intel.confidence === "Low";
 
   return (
     <div className="space-y-5">
-      {lowConfidence && (
-        <div className="flex gap-2 rounded-xl border border-border bg-surface p-4 text-sm text-muted">
-          <Info className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
-          <p>
-            Confidence is low: this is based on {report.data.games_analyzed} games, so treat the numbers as hints, not
-            verdicts. They get sharper as you play more.
-          </p>
-        </div>
-      )}
+      <EvidenceNote evidence={intel.evidence} games={report.data.games_analyzed} lowConfidence={lowConfidence} />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card title="Focus goal" className="lg:col-span-2">
@@ -148,13 +140,39 @@ export function Coaching() {
           )}
         </Card>
       </div>
+    </div>
+  );
+}
 
-      {metrics && (
-        <p className="text-xs text-muted">
-          Model trained on {metrics.num_matches} of your games
-          {metrics.roc_auc != null && `, test AUC ${metrics.roc_auc.toFixed(2)}`}. Confidence: {intel.confidence}.
+function EvidenceNote({
+  evidence,
+  games,
+  lowConfidence,
+}: {
+  evidence: ModelEvidence | undefined;
+  games: number;
+  lowConfidence: boolean;
+}) {
+  const acc = evidence?.accuracy;
+  const range =
+    acc?.value != null && acc.low != null && acc.high != null
+      ? `${Math.round(acc.value * 100)}% (likely between ${Math.round(acc.low * 100)}% and ${Math.round(acc.high * 100)}%)`
+      : null;
+  const label = { high: "High", moderate: "Moderate", low: "Low" }[evidence?.reliability ?? (lowConfidence ? "low" : "moderate")];
+  return (
+    <div className="flex gap-2 rounded-xl border border-border bg-surface p-4 text-sm text-muted">
+      <Info className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
+      <div className="space-y-1">
+        <p>
+          <span className="font-medium text-text">Confidence: {label}.</span> Based on {games} games
+          {evidence ? `, and tested on the ${evidence.games_tested} most recent ones it hadn't seen` : ""}.
+          {range && ` It called the result correctly ${range} of the time.`}
         </p>
-      )}
+        {evidence?.reasons.map((r) => <p key={r}>{r}</p>)}
+        {evidence?.reliability === "low" && (
+          <p>Until that changes, "what if" estimates are hidden and the tips below are based on your averages only.</p>
+        )}
+      </div>
     </div>
   );
 }

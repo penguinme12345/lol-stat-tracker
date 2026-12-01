@@ -11,14 +11,25 @@ import logging
 import threading
 
 from lol_stat_tracker.web.db import Database
+from lol_stat_tracker.web.ml_jobs import maybe_train_win_probability
 from lol_stat_tracker.web.service import ClientFactory, claim_next_job, requeue_interrupted_jobs, run_sync
 
 logger = logging.getLogger(__name__)
 
 
 class SyncWorker:
-    def __init__(self, db: Database, client_factory: ClientFactory, match_count: int, idle_seconds: float = 5.0):
+    def __init__(
+        self,
+        db: Database,
+        client_factory: ClientFactory,
+        match_count: int,
+        idle_seconds: float = 5.0,
+        win_model_min_games: int = 150,
+        win_model_max_games: int = 4000,
+    ):
         self.db = db
+        self.win_model_min_games = win_model_min_games
+        self.win_model_max_games = win_model_max_games
         self.client_factory = client_factory
         self.match_count = match_count
         self.idle_seconds = idle_seconds
@@ -53,11 +64,16 @@ class SyncWorker:
         run_sync(self.db.session, job_id, self.client_factory, self.match_count)
         return True
 
+    def train_models(self) -> bool:
+        """Retrain shared models if enough new games arrived. Runs only when no sync is waiting."""
+        return maybe_train_win_probability(self.db.session, self.win_model_min_games, self.win_model_max_games)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
                 if self.run_once():
                     continue
+                self.train_models()
             except Exception:
                 logger.exception("Sync worker loop error")
             self._wake.wait(self.idle_seconds)
