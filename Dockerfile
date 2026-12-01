@@ -19,8 +19,8 @@ COPY alembic.ini ./
 RUN useradd --create-home app && mkdir -p /app/data && chown -R app /app/data
 USER app
 
-ENV PORT=8000 TRUST_PROXY_HEADERS=1
+ENV PORT=8000 TRUSTED_PROXY_HOPS=1
 EXPOSE 8000
 
 # One process on purpose: the sync worker thread lives in it, and Riot rate limits are per key.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn lol_stat_tracker.web.app:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn lol_stat_tracker.web.app:app --host 0.0.0.0 --port ${PORT}"]

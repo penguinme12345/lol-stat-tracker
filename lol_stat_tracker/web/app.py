@@ -77,6 +77,21 @@ class IpRateLimiter:
             hits.append(now)
 
 
+def resolve_client_ip(request: Request, trusted_proxy_hops: int) -> str:
+    """The caller's IP for rate limiting.
+
+    Clients can put anything in X-Forwarded-For; each proxy in front of us appends the address it saw. So with N
+    trusted proxies, the Nth entry from the right is the first one a client couldn't have forged.
+    """
+    peer = request.client.host if request.client else "unknown"
+    if trusted_proxy_hops <= 0:
+        return peer
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    if len(hops) >= trusted_proxy_hops:
+        return hops[-trusted_proxy_hops]
+    return peer
+
+
 def default_client_factory(settings: Settings):
     """One rate limiter per routing region, shared by the worker and request handlers (Riot limits per region)."""
     limiters: dict[str, RateLimiter] = {}
@@ -109,6 +124,9 @@ def create_app(
     async def lifespan(_: FastAPI):
         if db.engine.url.get_backend_name() == "sqlite":
             # Local development convenience; production uses Alembic migrations.
+            database = db.engine.url.database
+            if database and database != ":memory:":
+                Path(database).parent.mkdir(parents=True, exist_ok=True)
             db.create_all()
         if run_worker:
             worker.start()
@@ -129,11 +147,7 @@ def create_app(
         )
 
     def client_ip(request: Request) -> str:
-        if settings.trust_proxy_headers:
-            forwarded = request.headers.get("x-forwarded-for", "")
-            if forwarded:
-                return forwarded.split(",")[0].strip()
-        return request.client.host if request.client else "unknown"
+        return resolve_client_ip(request, settings.trusted_proxy_hops)
 
     @app.exception_handler(RiotAPIError)
     async def _riot_error(_: Request, exc: RiotAPIError) -> JSONResponse:
