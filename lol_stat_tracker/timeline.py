@@ -170,7 +170,6 @@ def extract_timeline_features(
         opp_gold5 = float(opp5_avg["totalGold"])
         opp_xp5 = float(opp5_avg["xp"])
         opp_cs5 = float(opp5_avg["cs"])
-        opp_level5 = float(opp5_avg["level"])
         opp_gold10 = float(opp10_avg["totalGold"])
         opp_xp10 = float(opp10_avg["xp"])
         opp_cs10 = float(opp10_avg["cs"])
@@ -180,7 +179,6 @@ def extract_timeline_features(
         opp_cs15 = float(opp15_avg["cs"])
         opp_level15 = float(opp15_avg["level"])
     else:
-        opp_level5 = float(opp5.get("level", 0))
         opp_gold5 = float(opp5.get("totalGold", 0))
         opp_xp5 = float(opp5.get("xp", 0))
         opp_cs5 = float(_sum_cs(opp5))

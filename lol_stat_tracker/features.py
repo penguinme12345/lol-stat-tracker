@@ -103,11 +103,7 @@ def _participant_lookup(
                     enemy_candidates,
                     key=lambda p: abs(
                         (
-                            int(
-                                participant_frames.get(str(int(p.get("participantId", 0))), {}).get(
-                                    "minionsKilled", 0
-                                )
-                            )
+                            int(participant_frames.get(str(int(p.get("participantId", 0))), {}).get("minionsKilled", 0))
                             + int(
                                 participant_frames.get(str(int(p.get("participantId", 0))), {}).get(
                                     "jungleMinionsKilled", 0
@@ -129,8 +125,8 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
     participants = info.get("participants", [])
     match_id = metadata.get("matchId", "")
     timeline_payload = _read_timeline(match_id)
-    target, participant_id, opponent_participant_id, diff_reference, opponent_quality, opponent_found = _participant_lookup(
-        participants, target_puuid, timeline_payload=timeline_payload
+    target, participant_id, opponent_participant_id, diff_reference, opponent_quality, opponent_found = (
+        _participant_lookup(participants, target_puuid, timeline_payload=timeline_payload)
     )
     if not target:
         return None
@@ -172,21 +168,6 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
     triple_kills = int(target.get("tripleKills", 0))
     quadra_kills = int(target.get("quadraKills", 0))
 
-    if not opponent_found:
-        enemy_team = [p for p in participants if int(p.get("teamId", 0)) != int(team_id)]
-        opp_gold = sum(int(p.get("goldEarned", 0)) for p in enemy_team) / max(1, len(enemy_team))
-        opp_damage = sum(int(p.get("totalDamageDealtToChampions", 0)) for p in enemy_team) / max(1, len(enemy_team))
-        opp_cs = sum(int(p.get("totalMinionsKilled", 0)) + int(p.get("neutralMinionsKilled", 0)) for p in enemy_team) / max(
-            1, len(enemy_team)
-        )
-        opp_kills = sum(int(p.get("kills", 0)) for p in enemy_team) / max(1, len(enemy_team))
-        damage = int(target.get("totalDamageDealtToChampions", 0))
-        gold = int(target.get("goldEarned", 0))
-        total_minions = int(target.get("totalMinionsKilled", 0)) + int(target.get("neutralMinionsKilled", 0))
-        kills = int(target.get("kills", 0))
-        # Fallback lane-relative features vs enemy team average when opponent is ambiguous.
-        team_damage = team_damage if team_damage else 1
-        team_gold = team_gold if team_gold else 1
     timeline_features = extract_timeline_features(
         timeline=timeline_payload,
         participant_id=participant_id,
@@ -198,8 +179,12 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
         opponent_found=opponent_found,
     )
 
-    aggression_index = _safe_div(kills + assists, max(1, deaths)) + 0.3 * solo_kills + 2.0 * _safe_div(damage, team_damage)
-    farming_discipline_index = (_safe_div(total_minions, duration_min) + lane_minions_first_10 / 10.0 + _safe_div(gold, duration_min)) / 3.0
+    aggression_index = (
+        _safe_div(kills + assists, max(1, deaths)) + 0.3 * solo_kills + 2.0 * _safe_div(damage, team_damage)
+    )
+    farming_discipline_index = (
+        _safe_div(total_minions, duration_min) + lane_minions_first_10 / 10.0 + _safe_div(gold, duration_min)
+    ) / 3.0
     objective_discipline_index = (
         _safe_div(dragon_kills, team_dragons)
         + _safe_div(baron_kills, team_barons)
@@ -265,4 +250,3 @@ def build_dataset() -> str:
     df = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
     MATCHES_CSV_PATH.write_text(df.to_csv(index=False), encoding="utf-8")
     return str(MATCHES_CSV_PATH)
-

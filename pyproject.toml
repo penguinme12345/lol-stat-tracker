@@ -38,6 +38,7 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S"]
 ignore = [
+    "E501",  # long strings in coaching text; the formatter handles code
     "S101",  # asserts are fine in tests
     "S301",  # joblib/pickle loads only models this app trained locally
 ]

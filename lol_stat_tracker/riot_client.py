@@ -69,10 +69,7 @@ class RiotClient:
                 f"/riot/account/by-riot-id/{self.region}/{quote(game_name, safe='')}/{quote(tag_line, safe='')}"
             )
         else:
-            url = (
-                f"https://{self.region}.api.riotgames.com/riot/account/v1/accounts/"
-                f"by-riot-id/{game_name}/{tag_line}"
-            )
+            url = f"https://{self.region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/{game_name}/{tag_line}"
         payload = self._request(url)
         puuid = payload.get("puuid")
         if not puuid:
@@ -108,4 +105,3 @@ class RiotClient:
         if not isinstance(payload, dict):
             raise RiotAPIError(f"Unexpected timeline response format for {match_id}.")
         return payload
-

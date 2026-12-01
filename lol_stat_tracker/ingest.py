@@ -57,4 +57,3 @@ def ingest_matches(
     manifest["target_puuid"] = puuid
     _save_manifest(manifest)
     return new_saved
-

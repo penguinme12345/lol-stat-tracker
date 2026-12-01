@@ -63,4 +63,3 @@ def test_resolve_target_puuid_prefers_common_intersection(monkeypatch, tmp_path:
     ]
 
     assert _resolve_target_puuid(matches) == target
-

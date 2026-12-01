@@ -1,6 +1,7 @@
-from fastapi.testclient import TestClient
-from pathlib import Path
 import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
 
 import lol_stat_tracker.api as api_module
 from lol_stat_tracker.api import app
@@ -216,4 +217,3 @@ def test_timeline_summary_endpoint(monkeypatch, tmp_path: Path) -> None:
     payload = response.json()
     assert payload["match_id"] == match_id
     assert "highlights" in payload
-

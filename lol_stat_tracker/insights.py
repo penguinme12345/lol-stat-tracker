@@ -182,9 +182,7 @@ def _ai_feedback(
 ) -> str:
     support_one = top_improvements[0] if top_improvements else "Maintain consistent laning fundamentals"
     support_two = (
-        top_improvements[1]
-        if len(top_improvements) > 1
-        else "Prioritize safer fights before major objectives"
+        top_improvements[1] if len(top_improvements) > 1 else "Prioritize safer fights before major objectives"
     )
     return (
         f"Your current performance index is {performance_index}/100 with {confidence.lower()} model confidence. "

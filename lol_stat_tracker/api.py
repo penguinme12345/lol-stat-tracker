@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -21,8 +20,8 @@ from lol_stat_tracker.insights import (
     last_game_payload,
     weekly_summary_payload,
 )
-from lol_stat_tracker.train import train_win_model
 from lol_stat_tracker.timeline import timeline_summary_for_match
+from lol_stat_tracker.train import train_win_model
 
 app = FastAPI(title="LoL Coach Tracker API", version="1.0.0")
 app.add_middleware(
@@ -233,4 +232,3 @@ def timeline_summary(match_id: str) -> dict[str, Any]:
             "time_to_first_tower_min": summary["features"].get("time_to_first_tower_min", 0.0),
         },
     }
-
