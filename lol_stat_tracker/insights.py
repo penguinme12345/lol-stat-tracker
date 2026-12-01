@@ -204,7 +204,9 @@ def intelligence_report_payload() -> dict[str, Any]:
     """Coaching from the local files (desktop CLI/API). No population data here, so no rank comparisons."""
     ensure_directories()
     df, metrics = _load_data()
-    raw = {d["feature"]: d["importance"] for d in metrics.get("feature_importance", []) or []}
+    # Like the website: a model only steers the focus once it has earned at least moderate reliability.
+    trusted = metrics.get("reliability") in {"moderate", "high"}
+    raw = {d["feature"]: d["importance"] for d in metrics.get("feature_importance", []) or []} if trusted else {}
     top = max(raw.values(), default=0) or 1.0
     evidence = {
         "reliability": metrics.get("reliability", "low"),
