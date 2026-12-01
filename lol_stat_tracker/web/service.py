@@ -424,7 +424,11 @@ def match_detail(session: Session, puuid: str, match_id: str) -> dict[str, Any] 
     timeline = unpack(match.timeline)
     info = payload.get("info", {})
     participants = info.get("participants", [])
-    target, participant_id, opponent_id, *_ = _participant_lookup(participants, puuid, timeline_payload=timeline)
+    target, participant_id, opponent_id, resolution, *_ = _participant_lookup(
+        participants, puuid, timeline_payload=timeline
+    )
+    # A closest-CS guess when nobody on the enemy team shares the player's role (missing roles, lane swaps).
+    opponent_estimated = resolution == "timeline_lane_proxy"
     team_id = int(target.get("teamId", 0)) if target else 0
 
     scoreboard = [
@@ -459,6 +463,7 @@ def match_detail(session: Session, puuid: str, match_id: str) -> dict[str, Any] 
             "duration_min": (link.features or {}).get("duration_min"),
             "player": (link.features or {}),
             "team_id": team_id,
+            "opponent_estimated": opponent_estimated,
             "scoreboard": scoreboard,
             "timeline": _timeline_series(timeline, participant_id, opponent_id, team_id, participants),
         }

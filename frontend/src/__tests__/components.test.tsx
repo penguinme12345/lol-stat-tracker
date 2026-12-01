@@ -64,3 +64,22 @@ describe("MatchList", () => {
     expect(screen.getAllByText("+250 gold")).toHaveLength(2);
   });
 });
+
+describe("Home", () => {
+  it("redirects old shared links to the player page", async () => {
+    const { Home } = await import("../pages/Home");
+    const { Routes, Route } = await import("react-router");
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/?server=NA1&id=Tester-NA1"]}>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/p/:server/:riotId" element={<div>player page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("player page")).toBeTruthy();
+  });
+});

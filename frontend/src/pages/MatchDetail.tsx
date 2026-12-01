@@ -23,6 +23,7 @@ export function MatchDetail() {
   const enemies = d.scoreboard.filter((p) => p.team_id !== d.team_id);
   const f = d.player;
   const timeline = d.timeline;
+  const opponentLabel = d.opponent_estimated ? "likely lane opponent" : "lane opponent";
 
   return (
     <div className="space-y-5">
@@ -54,7 +55,7 @@ export function MatchDetail() {
 
       {timeline ? (
         <div className="grid gap-5 lg:grid-cols-2">
-          <Card title={timeline.has_opponent ? "Gold vs your lane opponent" : "Gold vs enemy team average"}>
+          <Card title={timeline.has_opponent ? `Gold vs ${opponentLabel}` : "Gold vs enemy team average"}>
             <DiffChart id="lane" series={timeline.series} dataKey="gold_diff" label="Gold diff" events={timeline.events} />
             <EventLegend events={timeline.events} />
           </Card>
@@ -68,10 +69,10 @@ export function MatchDetail() {
             />
             <p className="mt-2 text-xs text-muted">Above the line: your team is ahead in total gold.</p>
           </Card>
-          <Card title="CS vs lane opponent">
+          <Card title={`CS vs ${opponentLabel}`}>
             <DiffChart id="cs" series={timeline.series} dataKey="cs_diff" label="CS diff" />
           </Card>
-          <Card title="XP vs lane opponent">
+          <Card title={`XP vs ${opponentLabel}`}>
             <DiffChart id="xp" series={timeline.series} dataKey="xp_diff" label="XP diff" />
           </Card>
         </div>
@@ -81,13 +82,23 @@ export function MatchDetail() {
 
       <div className="space-y-5">
         <TeamTable title="Your team" rows={allies} win={win} />
-        <TeamTable title="Enemy team" rows={enemies} win={!win} />
+        <TeamTable title="Enemy team" rows={enemies} win={!win} estimated={d.opponent_estimated} />
       </div>
     </div>
   );
 }
 
-function TeamTable({ title, rows, win }: { title: string; rows: ScoreboardRow[]; win: boolean }) {
+function TeamTable({
+  title,
+  rows,
+  win,
+  estimated = false,
+}: {
+  title: string;
+  rows: ScoreboardRow[];
+  win: boolean;
+  estimated?: boolean;
+}) {
   return (
     <Card title={title} action={<Badge tone={win ? "win" : "loss"}>{win ? "Victory" : "Defeat"}</Badge>}>
       <div className="-mx-4 overflow-x-auto px-4 sm:-mx-5 sm:px-5">
@@ -111,7 +122,7 @@ function TeamTable({ title, rows, win }: { title: string; rows: ScoreboardRow[];
                       <div className={cx("max-w-36 truncate", p.is_player && "font-semibold text-gold-soft")}>{p.riot_id}</div>
                       <div className="text-xs text-muted">
                         {roleLabel(p.role)}
-                        {p.is_opponent && " · lane opponent"}
+                        {p.is_opponent && (estimated ? " · likely lane opponent" : " · lane opponent")}
                       </div>
                     </div>
                   </div>

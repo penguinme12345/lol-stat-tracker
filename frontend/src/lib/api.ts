@@ -171,6 +171,8 @@ export interface MatchDetail {
   duration_min: number;
   player: Partial<MatchRow> & Record<string, unknown>;
   team_id: number;
+  /** True when the lane opponent is a best guess (no enemy shared the player's role). */
+  opponent_estimated: boolean;
   scoreboard: ScoreboardRow[];
   timeline: { series: TimelinePoint[]; events: TimelineEvent[]; has_opponent: boolean } | null;
 }

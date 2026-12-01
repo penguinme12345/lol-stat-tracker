@@ -298,6 +298,7 @@ def test_match_detail_and_champions(env) -> None:
     assert sum(p["is_opponent"] for p in detail["scoreboard"]) == 1
     timeline = detail["timeline"]
     assert timeline["has_opponent"]
+    assert detail["opponent_estimated"] is False  # roles line up in the fake data
     assert len(timeline["series"]) == 26
     assert {e["type"] for e in timeline["events"]} >= {"kill", "death", "dragon", "tower"}
     tower = next(e for e in timeline["events"] if e["type"] == "tower")

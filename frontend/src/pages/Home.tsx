@@ -1,4 +1,5 @@
 import { Activity, Swords, Target } from "lucide-react";
+import { Navigate, useSearchParams } from "react-router";
 import { LookupForm } from "../components/LookupForm";
 
 const FEATURES = [
@@ -8,6 +9,14 @@ const FEATURES = [
 ];
 
 export function Home() {
+  // Links shared from the old site look like /?server=na1&id=Name-TAG; send them to the player page.
+  const [params] = useSearchParams();
+  const server = params.get("server")?.trim().toLowerCase();
+  const id = params.get("id")?.trim();
+  if (server && id) {
+    return <Navigate to={`/p/${encodeURIComponent(server)}/${encodeURIComponent(id)}`} replace />;
+  }
+
   return (
     <div className="mx-auto max-w-3xl py-10 sm:py-20">
       <h1 className="text-center text-3xl font-bold tracking-tight sm:text-5xl">
