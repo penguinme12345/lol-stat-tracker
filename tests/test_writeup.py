@@ -62,7 +62,7 @@ def synced(app) -> TestClient:
     return client
 
 
-GOOD = "Your focus is simple: fewer deaths early. You won 4 of your last 10 games."
+GOOD = "Your focus is simple: fewer deaths early. Look at your last 10 games."
 
 
 def test_writeup_is_off_by_default(tmp_path) -> None:
@@ -73,7 +73,7 @@ def test_writeup_is_off_by_default(tmp_path) -> None:
 
 def test_writeup_made_once_and_stored(tmp_path) -> None:
     messages = FakeMessages(GOOD)
-    app = make_app(tmp_path, writeup.Writer(fake_client(messages), "claude-opus-5-5", per_day=10))
+    app = make_app(tmp_path, writeup.Writer(fake_client(messages), "claude-opus-5-5"))
     client = synced(app)
     assert client.get(f"/api/players/{PUUID}/report").json()["writeup_enabled"] is True
 
@@ -93,27 +93,73 @@ def test_writeup_made_once_and_stored(tmp_path) -> None:
 
 def test_writeup_with_made_up_numbers_is_rejected(tmp_path) -> None:
     messages = FakeMessages("Cut your deaths and you'll win 87.3% more games.")
-    client = synced(make_app(tmp_path, writeup.Writer(fake_client(messages), "claude-opus-5-5", per_day=10)))
+    client = synced(make_app(tmp_path, writeup.Writer(fake_client(messages), "claude-opus-5-5")))
     response = client.post(f"/api/players/{PUUID}/writeup")
     assert response.status_code == 503 and "didn't match" in response.json()["detail"]
     assert "writeup" not in client.get(f"/api/players/{PUUID}/report").json()["report"]
 
 
-def test_writeup_refusal_and_daily_cap(tmp_path) -> None:
-    refused = writeup.Writer(fake_client(FakeMessages("", stop_reason="refusal")), "claude-opus-5-5", per_day=1)
+def test_writeup_refusal() -> None:
+    refused = writeup.Writer(fake_client(FakeMessages("", stop_reason="refusal")), "claude-opus-5-5")
     with pytest.raises(writeup.WriteupUnavailable):
         refused.write({"summary": "x"})
-    with pytest.raises(writeup.WriteupUnavailable, match="used up"):
-        refused.write({"summary": "x"})
+
+
+def test_daily_cap_and_claims_are_shared_through_the_database(tmp_path) -> None:
+    db = Database(f"sqlite:///{tmp_path / 'cap.db'}")
+    db.create_all()
+    assert writeup.reserve_daily_slot(db, 2) and writeup.reserve_daily_slot(db, 2)
+    assert not writeup.reserve_daily_slot(db, 2)
+    # A second app process sees the same claim.
+    other = Database(f"sqlite:///{tmp_path / 'cap.db'}")
+    assert writeup.claim(db, PUUID) and not writeup.claim(other, PUUID)
+    writeup.release(db, PUUID)
+    assert writeup.claim(other, PUUID)
+
+
+def test_cap_reached_and_in_flight_requests_are_refused(tmp_path) -> None:
+    messages = FakeMessages(GOOD)
+    app = make_app(tmp_path, writeup.Writer(fake_client(messages), "claude-opus-5-5"))
+    client = synced(app)
+    writeup.claim(app.state.db, PUUID)
+    assert client.post(f"/api/players/{PUUID}/writeup").status_code == 409
+    writeup.release(app.state.db, PUUID)
+    for _ in range(200):
+        writeup.reserve_daily_slot(app.state.db, 200)
+    response = client.post(f"/api/players/{PUUID}/writeup")
+    assert response.status_code == 503 and "used up" in response.json()["detail"]
+    assert messages.calls == []
+
+
+def test_note_for_a_replaced_report_is_not_returned(tmp_path) -> None:
+    from lol_stat_tracker.web import service
+
+    holder: dict[str, Any] = {}
+
+    class SyncDuringWrite(FakeMessages):
+        def create(self, **kwargs: Any) -> Any:
+            # A sync finishes while the note is being written.
+            with holder["app"].state.db.session() as session:
+                service.build_report(session, PUUID)
+            return super().create(**kwargs)
+
+    holder["app"] = make_app(tmp_path, writeup.Writer(fake_client(SyncDuringWrite(GOOD)), "claude-opus-5-5"))
+    client = synced(holder["app"])
+    response = client.post(f"/api/players/{PUUID}/writeup")
+    assert response.status_code == 409 and "just updated" in response.json()["detail"]
+    assert "writeup" not in client.get(f"/api/players/{PUUID}/report").json()["report"]
 
 
 def test_unsupported_numbers() -> None:
     given = {"recent": 0.634, "deaths": 3.84, "pct": 73}
     assert writeup.unsupported_numbers("You win 63% and die 3.8 times, beating 73% of games.", given) == []
     assert writeup.unsupported_numbers("That's worth 42 more wins.", given) == [42.0]
+    # Small numbers aren't waved through; they have to be in the facts too.
+    assert writeup.unsupported_numbers("Aim for 12 wards.", given) == [12.0]
+    assert writeup.unsupported_numbers("Over your last 10 games", {"last_10_games": 2.5}) == []
 
 
 def test_other_models_skip_the_fallback() -> None:
     messages = FakeMessages("Fine.")
-    writeup.Writer(fake_client(messages), "claude-haiku-5-5", per_day=5).write({"summary": "x"})
+    writeup.Writer(fake_client(messages), "claude-haiku-5-5").write({"summary": "x"})
     assert "fallbacks" not in messages.calls[0]

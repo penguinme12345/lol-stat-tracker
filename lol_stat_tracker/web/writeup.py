@@ -11,9 +11,14 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from sqlalchemy import delete, update
+from sqlalchemy.exc import IntegrityError
+
+from lol_stat_tracker.web.db import Database
+from lol_stat_tracker.web.models import WriteupClaim, WriteupUsage
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +101,9 @@ def _numbers(text: str) -> list[float]:
 
 def unsupported_numbers(text: str, given: dict[str, Any]) -> list[float]:
     """Numbers in `text` that don't match anything in `given` (after rounding, or as a percent of a 0-1 share)."""
-    allowed: set[float] = set(range(0, 21)) | {50.0, 100.0}
-    for value in _numbers(json.dumps(given, ensure_ascii=False)):
+    # Only numbers grounded in the facts (keys included, e.g. "last_10_games"), plus 100 for "out of 100".
+    allowed: set[float] = {100.0}
+    for value in _numbers(json.dumps(given, ensure_ascii=False).replace("_", " ")):
         for v in (value, abs(value)):
             allowed |= {v, round(v), round(v, 1)}
             if abs(v) <= 1:
@@ -106,27 +112,13 @@ def unsupported_numbers(text: str, given: dict[str, Any]) -> list[float]:
 
 
 class Writer:
-    """Makes write-ups with the Anthropic API, within a daily cap shared by every request in this process."""
+    """Makes write-ups with the Anthropic API. The daily cap and per-player claims are kept in the database."""
 
-    def __init__(self, client: Any, model: str, per_day: int) -> None:
+    def __init__(self, client: Any, model: str) -> None:
         self.client = client
         self.model = model
-        self.per_day = per_day
-        self._day: date | None = None
-        self._count = 0
-        self._lock = threading.Lock()
-
-    def _take_slot(self) -> None:
-        with self._lock:
-            today = datetime.now(UTC).date()
-            if self._day != today:
-                self._day, self._count = today, 0
-            if self._count >= self.per_day:
-                raise WriteupUnavailable("Today's write-ups are used up. Try again tomorrow.")
-            self._count += 1
 
     def write(self, given: dict[str, Any]) -> str:
-        self._take_slot()
         import anthropic
 
         kwargs: dict[str, Any] = {}
@@ -159,11 +151,52 @@ class Writer:
         return text
 
 
-def default_writer(enabled: bool, model: str, per_day: int) -> Writer | None:
+def default_writer(enabled: bool, model: str) -> Writer | None:
     import os
 
     if not enabled or not os.getenv("ANTHROPIC_API_KEY", "").strip():
         return None
     import anthropic
 
-    return Writer(anthropic.Anthropic(), model, per_day)
+    return Writer(anthropic.Anthropic(), model)
+
+
+# A claim older than this is from a request that died; it no longer blocks a new one.
+CLAIM_TIMEOUT = timedelta(minutes=3)
+
+
+def claim(db: Database, puuid: str) -> bool:
+    """Mark a write-up for this player as in progress. False if another request already holds it."""
+    now = datetime.now(UTC)
+    with db.session() as session:
+        session.execute(
+            delete(WriteupClaim).where(WriteupClaim.puuid == puuid, WriteupClaim.claimed_at < now - CLAIM_TIMEOUT)
+        )
+    try:
+        with db.session() as session:
+            session.add(WriteupClaim(puuid=puuid, claimed_at=now))
+    except IntegrityError:
+        return False
+    return True
+
+
+def release(db: Database, puuid: str) -> None:
+    with db.session() as session:
+        session.execute(delete(WriteupClaim).where(WriteupClaim.puuid == puuid))
+
+
+def reserve_daily_slot(db: Database, per_day: int) -> bool:
+    """Count one new write-up against today's cap, atomically across processes. False when the cap is reached."""
+    day = datetime.now(UTC).date().isoformat()
+    try:
+        with db.session() as session:
+            session.add(WriteupUsage(day=day, count=0))
+    except IntegrityError:
+        pass  # today's row already exists
+    with db.session() as session:
+        result = session.execute(
+            update(WriteupUsage)
+            .where(WriteupUsage.day == day, WriteupUsage.count < per_day)
+            .values(count=WriteupUsage.count + 1)
+        )
+        return result.rowcount == 1

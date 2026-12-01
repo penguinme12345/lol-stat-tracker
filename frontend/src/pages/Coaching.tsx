@@ -34,7 +34,12 @@ export function Coaching() {
       </Card>
 
       {(report.data.writeup_enabled || report.data.report.writeup) && (
-        <WriteupCard puuid={player.puuid} stored={report.data.report.writeup?.text ?? null} />
+        // Keyed by report so a note asked for before a sync never shows next to the new numbers.
+        <WriteupCard
+          key={String(report.data.generated_at)}
+          puuid={player.puuid}
+          stored={report.data.report.writeup?.text ?? null}
+        />
       )}
 
       <div className="grid gap-5 lg:grid-cols-3">

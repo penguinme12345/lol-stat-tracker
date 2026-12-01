@@ -152,3 +152,21 @@ class CrawlSeed(Base):
     tier: Mapped[str] = mapped_column(String(16), index=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
+class WriteupClaim(Base):
+    """A write-up being made for a player right now, so concurrent requests can't pay for two."""
+
+    __tablename__ = "writeup_claims"
+
+    puuid: Mapped[str] = mapped_column(String(100), primary_key=True)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WriteupUsage(Base):
+    """New AI write-ups made per UTC day, shared by every process, for the daily cap."""
+
+    __tablename__ = "writeup_usage"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD
+    count: Mapped[int] = mapped_column(Integer, default=0)

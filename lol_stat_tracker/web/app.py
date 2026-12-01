@@ -135,9 +135,7 @@ def create_app(
     )
     run_worker = settings.run_worker if start_worker is None else start_worker
     lookup_limiter = IpRateLimiter(settings.lookups_per_ip_per_minute)
-    writer = writer or writeup.default_writer(
-        settings.ai_writeup, settings.ai_writeup_model, settings.ai_writeups_per_day
-    )
+    writer = writer or writeup.default_writer(settings.ai_writeup, settings.ai_writeup_model)
     writeup_limiter = IpRateLimiter(3, message="Too many write-ups. Wait a minute and try again.")
 
     @asynccontextmanager
@@ -306,16 +304,26 @@ def create_app(
                 raise HTTPException(status_code=404, detail="There's no coaching to write up yet.")
             generated_at = report.generated_at
         writeup_limiter.check(client_ip(request))
+        if not writeup.claim(db, puuid):
+            raise HTTPException(status_code=409, detail="Your note is already being written. Try again in a moment.")
         try:
-            text = writer.write(given)
-        except writeup.WriteupUnavailable as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        result = {"text": text, "model": writer.model, "written_at": utcnow().isoformat()}
-        with db.session() as session:
-            report = session.get(PlayerReport, puuid)
-            # Only attach it if a sync hasn't replaced the report while the write-up was being made.
-            if report is not None and report.generated_at == generated_at:
+            if not writeup.reserve_daily_slot(db, settings.ai_writeups_per_day):
+                raise HTTPException(status_code=503, detail="Today's write-ups are used up. Try again tomorrow.")
+            try:
+                text = writer.write(given)
+            except writeup.WriteupUnavailable as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            result = {"text": text, "model": writer.model, "written_at": utcnow().isoformat()}
+            with db.session() as session:
+                report = session.get(PlayerReport, puuid)
+                # A sync replaced the report while the note was being written: it describes old numbers.
+                if report is None or report.generated_at != generated_at:
+                    raise HTTPException(
+                        status_code=409, detail="Your games were just updated. Ask again for a note on the new numbers."
+                    )
                 report.report = {**(report.report or {}), "writeup": result}
+        finally:
+            writeup.release(db, puuid)
         return {**result, "cached": False}
 
     _mount_ui(app, ui_dir or UI_DIR)
