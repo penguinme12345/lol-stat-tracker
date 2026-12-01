@@ -373,3 +373,14 @@ def test_report_includes_model_evidence(env) -> None:
     if evidence["reliability"] == "low":
         assert intel["counterfactual_deltas"] == []
         assert evidence["reasons"]
+
+
+def test_win_probability_does_not_retrain_past_the_cap(env) -> None:
+    client, app, *_ = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    worker = app.state.worker
+    worker.win_model_min_games = 10
+    worker.win_model_max_games = 12  # far below the 24 cached games
+    assert worker.train_models() is True
+    assert worker.train_models() is False

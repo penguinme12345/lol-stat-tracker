@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+from scipy.stats import rankdata
 
 # A model must beat both of these on out-of-fold Brier score to be trusted.
 BASELINE_MAJORITY = "majority"
@@ -66,6 +66,49 @@ def out_of_fold_predictions(
     return proba
 
 
+def heldout_permutation_importance(
+    make_model: ModelFactory,
+    x: pd.DataFrame,
+    y: pd.Series | np.ndarray,
+    features: list[str],
+    folds: list[tuple[np.ndarray, np.ndarray]],
+    n_repeats: int = 3,
+    seed: int = 42,
+) -> list[dict[str, float]]:
+    """Permutation importance (rise in Brier score) measured on each fold's unseen rows, averaged by fold size.
+
+    Measuring it on the rows a model was fit on would reward features it merely memorized. All shuffled copies of a
+    fold are scored in one predict call, which is what keeps this fast.
+    """
+    rng = np.random.default_rng(seed)
+    y_arr = np.asarray(y)
+    totals = np.zeros(len(features))
+    weight = 0
+    for train_idx, test_idx in folds:
+        if len(np.unique(y_arr[train_idx])) < 2:
+            continue
+        model = make_model()
+        model.fit(x.iloc[train_idx], y_arr[train_idx])
+        test = x.iloc[test_idx].reset_index(drop=True)
+        y_test = y_arr[test_idx]
+        base = brier(y_test, model.predict_proba(test)[:, 1])
+        copies = []
+        for feature in features:
+            for _ in range(n_repeats):
+                shuffled = test.copy()
+                shuffled[feature] = rng.permutation(shuffled[feature].to_numpy())
+                copies.append(shuffled)
+        p = model.predict_proba(pd.concat(copies, ignore_index=True))[:, 1].reshape(len(features), n_repeats, len(test))
+        drops = ((p - y_test) ** 2).mean(axis=2).mean(axis=1) - base
+        totals += drops * len(test_idx)
+        weight += len(test_idx)
+    if weight == 0:
+        return []
+    pairs = [{"feature": f, "importance": float(v)} for f, v in zip(features, totals / weight, strict=True) if v > 0]
+    pairs.sort(key=lambda item: item["importance"], reverse=True)
+    return pairs
+
+
 def majority_baseline(y: pd.Series, folds: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
     """Predict each fold's training win rate for every test game."""
     proba = np.full(len(y), np.nan)
@@ -75,17 +118,29 @@ def majority_baseline(y: pd.Series, folds: list[tuple[np.ndarray, np.ndarray]]) 
     return proba
 
 
-def _safe_auc(y: np.ndarray, p: np.ndarray) -> float | None:
-    return float(roc_auc_score(y, p)) if len(np.unique(y)) > 1 else None
+def fast_auc(y: np.ndarray, p: np.ndarray) -> float | None:
+    """ROC AUC via the rank-sum identity; same result as sklearn's, without its per-call validation overhead."""
+    y = np.asarray(y)
+    n_pos = int(y.sum())
+    n_neg = len(y) - n_pos
+    if n_pos == 0 or n_neg == 0:
+        return None
+    ranks = rankdata(p)
+    return float((ranks[y == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+def brier(y: np.ndarray, p: np.ndarray) -> float:
+    return float(np.mean((np.asarray(p, dtype=float) - y) ** 2))
 
 
 def _metric_values(y: np.ndarray, p: np.ndarray) -> dict[str, float | None]:
+    # Bootstrap calls this hundreds of times, so it sticks to plain numpy.
     clipped = np.clip(p, 1e-6, 1 - 1e-6)
     return {
-        "roc_auc": _safe_auc(y, p),
+        "roc_auc": fast_auc(y, p),
         "accuracy": float(((p >= 0.5).astype(int) == y).mean()),
-        "brier": float(brier_score_loss(y, clipped)),
-        "log_loss": float(log_loss(y, clipped, labels=[0, 1])),
+        "brier": brier(y, p),
+        "log_loss": float(-np.mean(y * np.log(clipped) + (1 - y) * np.log(1 - clipped))),
     }
 
 
@@ -194,6 +249,8 @@ def evaluate(
 
     verdict, reasons = reliability_verdict(model_metrics, baselines, len(scored))
     return {
+        # Held-out probabilities for the scored games, for callers that compare models; not JSON-serializable.
+        "oof_predictions": p_model,
         "method": f"time-ordered cross-validation, {len(folds)} folds",
         "n_games": int(len(df)),
         "n_scored": int(len(scored)),

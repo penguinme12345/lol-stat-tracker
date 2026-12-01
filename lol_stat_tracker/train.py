@@ -9,13 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import joblib
-import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
-from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -29,7 +27,7 @@ from lol_stat_tracker.config import (
     RF_BASELINE_MODEL_PATH,
     ensure_directories,
 )
-from lol_stat_tracker.ml.evaluation import evaluate, out_of_fold_predictions, time_series_folds
+from lol_stat_tracker.ml.evaluation import evaluate, heldout_permutation_importance, time_series_folds
 
 TARGET_COL = "win"
 CATEGORICAL_COLS = {"champion", "role", "diff_reference", "opponent_resolution_quality"}
@@ -256,23 +254,6 @@ def _gold_baseline() -> Pipeline:
 MIN_MATCHES_FOR_BOOSTING = 80
 
 
-def _importance_pairs(model: Pipeline, x: pd.DataFrame, y: pd.Series, features: list[str]) -> list[dict[str, float]]:
-    if y.nunique() < 2:
-        return []
-    try:
-        result = permutation_importance(model, x, y, n_repeats=5, random_state=42, scoring="neg_brier_score")
-    except Exception:
-        return []
-    pairs = [
-        {"feature": feature, "importance": max(float(score), 0.0)}
-        for feature, score in zip(features, result.importances_mean, strict=True)
-    ]
-    pairs.sort(key=lambda item: item["importance"], reverse=True)
-    if not pairs or pairs[0]["importance"] <= 0:
-        return []
-    return pairs
-
-
 def fit_models(df: pd.DataFrame) -> TrainedModels:
     """Evaluate candidate models with time-ordered CV, then fit the best one on all games. Pure: writes nothing."""
     df = ensure_feature_columns(df.sort_values("timestamp").reset_index(drop=True))
@@ -305,14 +286,18 @@ def fit_models(df: pd.DataFrame) -> TrainedModels:
     early_model.fit(df[EARLY_FEATURE_COLS], y)
 
     folds = time_series_folds(len(df))
-    scored = np.concatenate([test for _, test in folds]) if folds else np.array([], dtype=int)
+    p_primary = evaluation.pop("oof_predictions", None)
+    p_rf = rf_eval.pop("oof_predictions", None)
+    early_eval.pop("oof_predictions", None)
+    for other in evaluations.values():
+        other.pop("oof_predictions", None)
     agreement = 1.0
-    if len(scored):
-        p_primary = out_of_fold_predictions(df[FEATURE_COLS], y, candidates[primary_name], folds)[scored]
-        p_rf = out_of_fold_predictions(df[FEATURE_COLS], y, make_random_forest(FEATURE_COLS), folds)[scored]
+    if p_primary is not None and p_rf is not None and len(p_primary):
         agreement = float(((p_primary >= 0.5) == (p_rf >= 0.5)).mean())
 
-    importance_pairs = _importance_pairs(model, df[FEATURE_COLS], y, FEATURE_COLS)
+    importance_pairs = heldout_permutation_importance(
+        candidates[primary_name], df[FEATURE_COLS], y, FEATURE_COLS, folds
+    )
     m = evaluation.get("metrics", {})
     metrics = {
         "num_matches": int(len(df)),

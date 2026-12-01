@@ -197,3 +197,23 @@ def test_events_are_credited_to_the_right_team() -> None:
         ("elder_diff", 100),
         ("kill_diff", 100),
     ]
+
+
+def test_fast_metrics_match_sklearn() -> None:
+    from sklearn.metrics import brier_score_loss, roc_auc_score
+
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, 200)
+    p = np.round(rng.random(200), 2)  # rounding creates ties
+    assert evaluation.fast_auc(y, p) == pytest.approx(roc_auc_score(y, p))
+    assert evaluation.brier(y, p) == pytest.approx(brier_score_loss(y, p))
+    assert evaluation.fast_auc(np.ones(5), p[:5]) is None
+
+
+def test_heldout_importance_finds_the_signal() -> None:
+    frame = _frame(150, signal=3.0)
+    folds = evaluation.time_series_folds(len(frame))
+    pairs = evaluation.heldout_permutation_importance(
+        _logistic, frame[["x", "noise"]], frame["win"], ["x", "noise"], folds
+    )
+    assert pairs[0]["feature"] == "x"
