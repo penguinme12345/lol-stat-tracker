@@ -17,7 +17,7 @@ from lol_stat_tracker.coaching_engine_v2 import generate_deep_analysis_report, g
 from lol_stat_tracker.features import _extract_row, _participant_lookup, is_supported_match
 from lol_stat_tracker.insights import last_game_summary, prepare_frame, weekly_summary
 from lol_stat_tracker.ml import winprob
-from lol_stat_tracker.riot_client import RiotAPIError, RiotClient, solo_rank
+from lol_stat_tracker.riot_client import RANKED_SOLO_QUEUE_ID, RiotAPIError, RiotClient, solo_rank
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
 from lol_stat_tracker.web import ml_jobs
 from lol_stat_tracker.web.models import (
@@ -208,13 +208,16 @@ def _ensure_match(session: Session, client: RiotClient, match_id: str) -> tuple[
     return match, fetched
 
 
-def _fetch_rank(client: RiotClient, platform: str, puuid: str) -> dict[str, Any] | None:
-    """Ranked Solo/Duo tier for benchmarks. Optional: a failure here never fails the sync."""
+_RANK_UNKNOWN = object()
+
+
+def _fetch_rank(client: RiotClient, platform: str, puuid: str) -> Any:
+    """Ranked Solo/Duo entry, None if unranked, or _RANK_UNKNOWN if the request failed (never fails the sync)."""
     try:
         return solo_rank(client.get_ranked_entries(platform, puuid))
     except (RiotAPIError, ValueError, AttributeError) as exc:
         logger.info("Rank unavailable for %s: %s", puuid[:8], exc)
-        return None
+        return _RANK_UNKNOWN
 
 
 def _link_player_match(session: Session, puuid: str, match: Match) -> None:
@@ -251,9 +254,11 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
         rank = _fetch_rank(client, platform, puuid)
         with session_scope() as session:
             player = session.get(Player, puuid)
-            player.tier = rank["tier"] if rank else None
-            player.division = rank["division"] if rank else None
-            player.lp = rank["lp"] if rank else None
+            if rank is not _RANK_UNKNOWN:
+                # Keep the last known rank when the lookup failed; clear it only when Riot says unranked.
+                player.tier = rank["tier"] if rank else None
+                player.division = rank["division"] if rank else None
+                player.lp = rank["lp"] if rank else None
             tier = player.tier
         with session_scope() as session:
             job = session.get(SyncJob, job_id)
@@ -264,7 +269,8 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
         for index, match_id in enumerate(match_ids, start=1):
             with session_scope() as session:
                 match, fetched = _ensure_match(session, client, match_id)
-                if match.rank_tier is None and tier is not None:
+                # Only Ranked Solo/Duo games say anything about the Solo/Duo tier; normals and Flex stay untagged.
+                if match.rank_tier is None and tier is not None and match.queue_id == RANKED_SOLO_QUEUE_ID:
                     match.rank_tier = tier
                 session.flush()
                 _link_player_match(session, puuid, match)

@@ -405,6 +405,7 @@ def test_rank_is_stored_and_tags_games(env) -> None:
     assert player["rank"] == {"tier": "GOLD", "division": "II", "lp": 41}
     with db.session() as session:
         assert session.get(Match, "NA1_1001").rank_tier == "GOLD"
+        assert session.get(Match, "NA1_1000").rank_tier is None  # ARAM in the fake: not a ranked game
     assert body["job"]
 
 
@@ -419,6 +420,29 @@ def test_rank_failure_does_not_fail_sync(env) -> None:
     run_worker(app)
     assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "done"
     assert client.get(f"/api/players/{PUUID}").json()["player"]["rank"] is None
+
+
+def test_rank_kept_when_lookup_fails_and_cleared_when_unranked(env) -> None:
+    from lol_stat_tracker.web.models import Player
+
+    client, app, fake, db = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+
+    def broken(*args, **kwargs):
+        raise RiotAPIError("Busy", status_code=503)
+
+    def resync() -> dict:
+        with db.session() as session:
+            session.get(Player, PUUID).last_synced_at = None
+        client.post(f"/api/players/{PUUID}/refresh")
+        run_worker(app)
+        return client.get(f"/api/players/{PUUID}").json()["player"]["rank"]
+
+    fake.get_ranked_entries = broken
+    assert resync()["tier"] == "GOLD"
+    fake.get_ranked_entries = lambda *a, **k: []
+    assert resync() is None
 
 
 def test_population_pipeline_end_to_end(env) -> None:
