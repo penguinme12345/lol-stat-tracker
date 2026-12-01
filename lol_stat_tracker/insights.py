@@ -46,12 +46,18 @@ def _load_data() -> tuple[pd.DataFrame, dict]:
         raise ValueError("No dataset found. Run build-dataset first.")
     if not MODEL_PATH.exists() or not METRICS_PATH.exists():
         raise ValueError("Model artifacts missing. Run train first.")
-    df = pd.read_csv(MATCHES_CSV_PATH).sort_values("timestamp").reset_index(drop=True)
+    df = prepare_frame(pd.read_csv(MATCHES_CSV_PATH))
+    metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+    return df, metrics
+
+
+def prepare_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Sort by time and make sure every model feature column exists."""
+    df = df.sort_values("timestamp").reset_index(drop=True)
     for col in FEATURE_COLS:
         if col not in df.columns:
             df[col] = "UNKNOWN" if col in {"champion", "role"} else 0.0
-    metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-    return df, metrics
+    return df
 
 
 def _compute_leaks(df: pd.DataFrame) -> list[Leak]:
@@ -214,8 +220,10 @@ def intelligence_deep_report_payload() -> dict[str, Any]:
 def last_game_payload() -> dict[str, Any]:
     ensure_directories()
     df, metrics = _load_data()
-    model = joblib.load(MODEL_PATH)
+    return last_game_summary(df, metrics, joblib.load(MODEL_PATH))
 
+
+def last_game_summary(df: pd.DataFrame, metrics: dict[str, Any], model: Any) -> dict[str, Any]:
     last = df.iloc[-1].copy()
     recent = df.tail(min(50, len(df))).copy()
     percentile_stats = {}
@@ -285,6 +293,11 @@ def build_last_game_report() -> str:
 def weekly_summary_payload() -> dict[str, Any]:
     ensure_directories()
     df, metrics = _load_data()
+    return weekly_summary(df, metrics)
+
+
+def weekly_summary(df: pd.DataFrame, metrics: dict[str, Any]) -> dict[str, Any]:
+    df = df.copy()
     if "timestamp" not in df.columns:
         raise ValueError("timestamp column missing from dataset.")
 
