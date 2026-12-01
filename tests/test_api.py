@@ -164,7 +164,7 @@ def test_timeline_summary_endpoint(monkeypatch, tmp_path: Path) -> None:
     timeline_dir.mkdir(parents=True)
     manifest_path = tmp_path / "manifest.json"
 
-    match_id = "NA1_TEST_1"
+    match_id = "NA1_5012345678"
     target_puuid = "target-puuid"
     match_payload = {
         "metadata": {"matchId": match_id, "participants": [target_puuid, "enemy"]},

@@ -13,6 +13,38 @@ import pandas as pd
 from lol_stat_tracker.config import MANIFEST_PATH, MATCHES_CSV_PATH, RAW_DIR, TIMELINE_DIR, ensure_directories
 from lol_stat_tracker.timeline import extract_timeline_features
 
+# Summoner's Rift 5v5 queues with fixed lanes. ARAM, Arena, URF and other modes have no
+# lane opponents and very different stat profiles, so they would skew the model.
+SUPPORTED_QUEUE_IDS = {
+    400,  # Normal Draft
+    420,  # Ranked Solo/Duo
+    430,  # Normal Blind
+    440,  # Ranked Flex
+    480,  # Swiftplay
+    490,  # Quickplay
+}
+# Games shorter than this are remakes or broken games.
+MIN_GAME_DURATION_SECONDS = 5 * 60
+
+
+def _game_duration_seconds(info: dict[str, Any]) -> float:
+    duration = float(info.get("gameDuration", 0) or 0)
+    # Matches before patch 11.20 reported gameDuration in milliseconds.
+    if "gameEndTimestamp" not in info and duration > 100_000:
+        duration /= 1000.0
+    return duration
+
+
+def is_supported_match(match: dict[str, Any]) -> bool:
+    """True for completed Summoner's Rift games worth learning from (no remakes or other modes)."""
+    info = match.get("info", {})
+    if int(info.get("queueId", 0) or 0) not in SUPPORTED_QUEUE_IDS:
+        return False
+    if _game_duration_seconds(info) < MIN_GAME_DURATION_SECONDS:
+        return False
+    participants = info.get("participants", [])
+    return not any(p.get("gameEndedInEarlySurrender") for p in participants)
+
 
 def _read_match_files(raw_dir: Path = RAW_DIR) -> list[dict[str, Any]]:
     payloads: list[dict[str, Any]] = []
@@ -146,7 +178,7 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
     kills = int(target.get("kills", 0))
     deaths = int(target.get("deaths", 0))
     assists = int(target.get("assists", 0))
-    duration_seconds = float(info.get("gameDuration", 0))
+    duration_seconds = _game_duration_seconds(info)
     duration_min = _safe_div(duration_seconds, 60.0)
 
     total_minions = int(target.get("totalMinionsKilled", 0)) + int(target.get("neutralMinionsKilled", 0))
@@ -243,7 +275,12 @@ def build_dataset() -> str:
         raise ValueError("No raw matches found. Run ingest first.")
 
     target_puuid = _resolve_target_puuid(matches)
-    rows = [row for row in (_extract_row(m, target_puuid) for m in matches) if row]
+    supported = [m for m in matches if is_supported_match(m)]
+    if not supported:
+        raise ValueError(
+            "No Summoner's Rift games found. ARAM, Arena, other modes and remakes are skipped; sync more games."
+        )
+    rows = [row for row in (_extract_row(m, target_puuid) for m in supported) if row]
     if not rows:
         raise ValueError("No rows extracted for target puuid. Check TRACKER_PUUID.")
 
