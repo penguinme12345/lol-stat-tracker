@@ -1,9 +1,9 @@
 import { ArrowLeft } from "lucide-react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { DiffChart, EventLegend } from "../components/DiffChart";
 import { WinChanceChart, pct, points } from "../components/WinChanceChart";
 import { Badge, Card, ChampionBackdrop, ChampionIcon, EmptyState, ErrorState, ItemIcon, Label, Skeleton, Stat, StatStrip, cx } from "../components/ui";
-import type { ExplanationFactor, GameExplanation, ScoreboardRow, WinProbability } from "../lib/api";
+import type { ExplanationFactor, GameExplanation, ScoreboardRow, TurningPoint, TurningPoints, WinProbability } from "../lib/api";
 import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
 import { useMatchDetail } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
@@ -12,7 +12,8 @@ export function MatchDetail() {
   const { player } = usePlayer();
   const { matchId = "", server, slug } = useParams();
   const detail = useMatchDetail(player.puuid, matchId);
-  const back = `/p/${server}/${encodeURIComponent(slug ?? "")}/matches`;
+  const { search } = useLocation();
+  const back = `/p/${server}/${encodeURIComponent(slug ?? "")}/matches${search}`;
 
   if (detail.isPending) return <Skeleton className="h-[600px]" />;
   if (detail.isError) return <ErrorState error={detail.error} />;
@@ -57,6 +58,10 @@ export function MatchDetail() {
         />
         <Stat label="Kill participation" value={`${Math.round(((f.kill_participation as number) ?? 0) * 100)}%`} />
       </StatStrip>
+
+      {d.win_probability?.available && d.win_probability.turning_points && (
+        <WhyCard tp={d.win_probability.turning_points} win={win} />
+      )}
 
       <WinChanceCard wp={d.win_probability} />
 
@@ -276,5 +281,83 @@ function FactorList({
         <p className="text-sm text-muted">{empty}</p>
       )}
     </div>
+  );
+}
+
+const FAULT: Record<TurningPoint["fault"], { label: string; tone: "loss" | "gold" | "neutral"; title: string }> = {
+  you: { label: "on you", tone: "loss", title: "You died first, were caught alone, or were already dead when it started" },
+  shared: { label: "partly you", tone: "gold", title: "You died, but after the fight had already turned" },
+  team: { label: "team", tone: "neutral", title: "You didn't die in this one" },
+};
+
+/** "Why did I lose": the two or three plays that cost the most win chance, whose they were, and how much. */
+function WhyCard({ tp, win }: { tp: TurningPoints; win: boolean }) {
+  const top = tp.costly.slice(0, 3);
+  if (win && !top.length) return null;
+  const peak = tp.peak;
+  const total = top.reduce((a, p) => a + p.swing, 0);
+  const yours = top.filter((p) => p.fault === "you").reduce((a, p) => a + p.swing, 0);
+  const partly = top.filter((p) => p.fault === "shared").length;
+  const biggest = Math.max(...top.map((p) => Math.abs(p.swing)), 0.01);
+
+  let headline: string;
+  if (win) headline = top.length === 1 ? "You won, but one play nearly let them back in." : `You won, but these ${top.length} plays cost your team the most.`;
+  else if (!top.length) headline = "No single play lost this one. It slipped away a little at a time.";
+  else if (peak && peak.win_prob >= 0.6)
+    headline = `You were ${pct(peak.win_prob)} to win at ${clock(peak.minute)}. ${top.length === 1 ? "This play" : `These ${top.length} plays`} took it away.`;
+  else headline = `Your team never got above ${pct(peak?.win_prob ?? 0.5)}. ${top.length === 1 ? "This play" : `These ${top.length} plays`} cost the most.`;
+
+  return (
+    <Card title={win ? "Where it slipped" : "Why you lost"}>
+      <p className="border-l-2 border-accent pl-4 text-xl leading-snug font-medium tracking-tight sm:text-2xl">{headline}</p>
+      {top.length > 0 && (
+        <ol className="mt-5 divide-y divide-border border-y border-border">
+          {top.map((p, i) => {
+            const fault = FAULT[p.fault];
+            return (
+              <li key={`${p.minute}-${p.title}`} className="grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-2 py-3 sm:gap-x-5">
+                <span className="tabular pt-0.5 font-mono text-[11px] text-faint">{String(i + 1).padStart(2, "0")}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="tabular font-mono text-xs text-muted">{clock(p.minute)}</span>
+                    <span className="font-medium">{p.title}</span>
+                  </div>
+                  {p.detail && <p className="mt-1 text-sm text-muted">{p.detail}</p>}
+                  <div className="mt-2 flex items-center gap-2">
+                    <Badge tone={fault.tone} title={fault.title}>
+                      {fault.label}
+                    </Badge>
+                    <span className="tabular font-mono text-[11px] text-faint">
+                      {pct(p.win_prob_before)} → {pct(p.win_prob_after)}
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1 max-w-sm bg-surface-2">
+                    <div className="h-full bg-loss" style={{ width: `${Math.max(6, (Math.abs(p.swing) / biggest) * 100)}%` }} />
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="tabular font-mono text-xl leading-none text-loss sm:text-2xl">{points(p.swing)}</div>
+                  <div className="mt-1 font-mono text-[10px] text-faint">win chance</div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {top.length > 0 && (
+        <p className="mt-3 text-xs text-muted">
+          {yours < 0 ? (
+            <>
+              <span className="text-text">{points(yours)}</span> of the {points(total)} came from plays that started with you.
+            </>
+          ) : partly ? (
+            <>You died in {partly === 1 ? "one of these" : `${partly} of these`}, but only after the fight had already turned.</>
+          ) : (
+            <>You weren't the one who died in any of these.</>
+          )}{" "}
+          A play is a fight and whatever it led to within 30 seconds. Points are the change in your team's win chance.
+        </p>
+      )}
+    </Card>
   );
 }

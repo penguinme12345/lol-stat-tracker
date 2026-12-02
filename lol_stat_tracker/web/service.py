@@ -18,7 +18,7 @@ from lol_stat_tracker.jsonsafe import jsonable as _jsonable
 from lol_stat_tracker.ml import winprob
 from lol_stat_tracker.riot_client import RANKED_SOLO_QUEUE_ID, RiotAPIError, RiotClient, solo_rank
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
-from lol_stat_tracker.web import coaching_report, ml_jobs
+from lol_stat_tracker.web import coaching_report, ml_jobs, queues
 from lol_stat_tracker.web.models import (
     FEATURE_VERSION,
     Match,
@@ -305,19 +305,23 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
 # ---------------------------------------------------------------------------
 
 
-def player_frame(session: Session, puuid: str) -> pd.DataFrame:
+def player_frame(session: Session, puuid: str, queue: str | None = None) -> pd.DataFrame:
+    """The player's analyzed games as a frame, optionally only one game mode (see web.queues)."""
     rows = session.scalars(
         select(PlayerMatch.features).where(
             PlayerMatch.puuid == puuid, PlayerMatch.supported.is_(True), PlayerMatch.features.is_not(None)
         )
     ).all()
+    wanted = queues.queue_ids(queue)
+    if wanted is not None:
+        rows = [r for r in rows if int((r or {}).get("queue_id") or 0) in wanted]
     if not rows:
         return pd.DataFrame()
     return prepare_frame(pd.DataFrame(list(rows)))
 
 
-def build_report(session: Session, puuid: str) -> PlayerReport:
-    df = player_frame(session, puuid)
+def report_payload(session: Session, puuid: str, df: pd.DataFrame) -> tuple[str, dict[str, Any]]:
+    """(status, report) for a set of games: everything the Overview, Trends and Coaching pages show."""
     comparison = _population_comparison(session, puuid, df)
     if len(df) < MIN_MATCHES_TO_TRAIN:
         evidence = {
@@ -329,38 +333,68 @@ def build_report(session: Session, puuid: str) -> PlayerReport:
         coaching, explanations = (
             coaching_report.build(session, df, None, comparison, evidence) if len(df) >= 5 else (None, {})
         )
-        return _save_report(
-            session,
-            puuid,
-            "insufficient_games",
-            len(df),
-            {
-                "games_needed": MIN_MATCHES_TO_TRAIN,
-                "population": comparison,
-                "coaching": coaching,
-                "explanations": explanations,
-                "basics": _basic_stats(df),
-                "weekly": weekly_summary(df, {}) if not df.empty else None,
-            },
-        )
-
-    trained = fit_models(df)
-    coaching, explanations = coaching_report.build(session, df, trained, comparison, model_evidence(trained.metrics))
-    return _save_report(
-        session,
-        puuid,
-        "ready",
-        len(df),
-        {
-            "basics": _basic_stats(df),
+        return "insufficient_games", {
+            "games_needed": MIN_MATCHES_TO_TRAIN,
             "population": comparison,
             "coaching": coaching,
             "explanations": explanations,
-            "last_game": last_game_summary(df, trained.metrics, trained.model),
-            "weekly": weekly_summary(df, trained.metrics),
-            "model_metrics": {k: v for k, v in trained.metrics.items() if k != "evaluation"},
-        },
-    )
+            "basics": _basic_stats(df),
+            "weekly": weekly_summary(df, {}) if not df.empty else None,
+        }
+
+    trained = fit_models(df)
+    coaching, explanations = coaching_report.build(session, df, trained, comparison, model_evidence(trained.metrics))
+    return "ready", {
+        "basics": _basic_stats(df),
+        "population": comparison,
+        "coaching": coaching,
+        "explanations": explanations,
+        "last_game": last_game_summary(df, trained.metrics, trained.model),
+        "weekly": weekly_summary(df, trained.metrics),
+        "model_metrics": {k: v for k, v in trained.metrics.items() if k != "evaluation"},
+    }
+
+
+def build_report(session: Session, puuid: str) -> PlayerReport:
+    df = player_frame(session, puuid)
+    status, payload = report_payload(session, puuid, df)
+    return _save_report(session, puuid, status, len(df), payload)
+
+
+def queue_report(session: Session, puuid: str, queue: str) -> dict[str, Any] | None:
+    """The report for one game mode, built on first request and kept with the main report until the next sync.
+
+    Returns {"status", "games_analyzed", "report"}, or None when there's no main report yet.
+    """
+    key = queues.normalize(queue)
+    report = session.get(PlayerReport, puuid)
+    if report is None:
+        return None
+    stored = report.report or {}
+    if key == queues.ALL:
+        return {"status": report.status, "games_analyzed": report.games_analyzed, "report": stored}
+    cached = (stored.get("by_queue") or {}).get(key)
+    if cached is None:
+        df = player_frame(session, puuid, key)
+        status, payload = report_payload(session, puuid, df)
+        # Explanations are per match and already in the main report; don't store them twice.
+        payload.pop("explanations", None)
+        cached = {"status": status, "games_analyzed": int(len(df)), "report": _jsonable(payload)}
+        # Re-read: the report may have been replaced while this one was being built.
+        report = session.get(PlayerReport, puuid)
+        if report is not None:
+            current = report.report or {}
+            report.report = {**current, "by_queue": {**(current.get("by_queue") or {}), key: cached}}
+    return cached
+
+
+def queue_options(session: Session, puuid: str) -> list[dict[str, Any]]:
+    rows = session.scalars(
+        select(Match.queue_id)
+        .join(PlayerMatch, PlayerMatch.match_id == Match.match_id)
+        .where(PlayerMatch.puuid == puuid, PlayerMatch.supported.is_(True))
+    ).all()
+    return queues.available(int(q or 0) for q in rows)
 
 
 def _save_report(session: Session, puuid: str, status: str, games: int, payload: dict[str, Any]) -> PlayerReport:
@@ -422,13 +456,12 @@ def _basic_stats(df: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def recent_matches(session: Session, puuid: str, limit: int = 20) -> list[dict[str, Any]]:
-    links = session.scalars(
-        select(PlayerMatch)
-        .where(PlayerMatch.puuid == puuid, PlayerMatch.supported.is_(True))
-        .order_by(PlayerMatch.game_end_ms.desc())
-        .limit(limit)
-    ).all()
+def recent_matches(session: Session, puuid: str, limit: int = 20, queue: str | None = None) -> list[dict[str, Any]]:
+    query = select(PlayerMatch).where(PlayerMatch.puuid == puuid, PlayerMatch.supported.is_(True))
+    wanted = queues.queue_ids(queue)
+    if wanted is not None:
+        query = query.join(Match, Match.match_id == PlayerMatch.match_id).where(Match.queue_id.in_(sorted(wanted)))
+    links = session.scalars(query.order_by(PlayerMatch.game_end_ms.desc()).limit(limit)).all()
     keys = (
         "match_id",
         "timestamp",
@@ -460,9 +493,9 @@ def recent_matches(session: Session, puuid: str, limit: int = 20) -> list[dict[s
 MIN_CHAMPION_GAMES_FOR_TAG = 3
 
 
-def champion_stats(session: Session, puuid: str) -> list[dict[str, Any]]:
+def champion_stats(session: Session, puuid: str, queue: str | None = None) -> list[dict[str, Any]]:
     """Per-champion aggregates with simple comfort / needs-practice tags relative to the player's own average."""
-    df = player_frame(session, puuid)
+    df = player_frame(session, puuid, queue)
     if df.empty:
         return []
     overall_wr = float(df["win"].mean())
@@ -582,6 +615,7 @@ def _win_probability(
     return {
         "available": True,
         **curve,
+        "turning_points": winprob.turning_points(model, timeline, participants, team_id, participant_id),
         "model": {
             "games": row.n_games,
             "trained_at": row.trained_at,
@@ -662,3 +696,126 @@ def _timeline_series(
                     }
                 )
     return {"series": series, "events": events, "has_opponent": opponent_id is not None}
+
+
+# ---------------------------------------------------------------------------
+# Throws: the costliest plays across recent games
+# ---------------------------------------------------------------------------
+
+# A loss where the team's win chance reached this is a game that was thrown, not one that was never there.
+THROWN_PEAK = 0.65
+
+THROW_PATTERNS = {
+    "caught_alone": "Caught alone",
+    "before_objective": "Died before an enemy objective",
+    "first_down": "Went down first in a fight",
+    "other": "Died in a lost fight",
+}
+
+
+def _throw_pattern(play: dict[str, Any]) -> str:
+    if play["caught_alone"]:
+        return "caught_alone"
+    if play["enemy_objectives"] and any(k != "tower" for k in play["enemy_objectives"]):
+        return "before_objective"
+    if play["you_died"]:
+        return "first_down"
+    return "other" if not play["dead_before"] else "before_objective"
+
+
+def throws(session: Session, puuid: str, games: int = 20, queue: str | None = None) -> dict[str, Any]:
+    """The plays that cost the most win chance across the player's last `games` games, and which were theirs."""
+    loaded = ml_jobs.load_win_probability(session)
+    if loaded is None:
+        return {
+            "available": False,
+            "games_cached": ml_jobs.timeline_game_count(session),
+            "games_needed": winprob.MIN_GAMES,
+        }
+    model, _ = loaded
+    query = (
+        select(PlayerMatch, Match)
+        .join(Match, Match.match_id == PlayerMatch.match_id)
+        .where(PlayerMatch.puuid == puuid, PlayerMatch.supported.is_(True), Match.timeline.is_not(None))
+    )
+    wanted = queues.queue_ids(queue)
+    if wanted is not None:
+        query = query.where(Match.queue_id.in_(sorted(wanted)))
+    rows = session.execute(query.order_by(PlayerMatch.game_end_ms.desc()).limit(games)).all()
+
+    per_game: list[dict[str, Any]] = []
+    yours: list[dict[str, Any]] = []
+    all_costly = 0.0
+    for link, match in rows:
+        payload = unpack(match.payload) or {}
+        timeline = unpack(match.timeline) or {}
+        participants = payload.get("info", {}).get("participants", [])
+        me = next((p for p in participants if p.get("puuid") == puuid), None)
+        if me is None:
+            continue
+        team_id, pid = int(me.get("teamId", 0)), int(me.get("participantId", 0))
+        try:
+            tp = winprob.turning_points(model, timeline, participants, team_id, pid)
+        except Exception:
+            logger.exception("Turning points failed for %s", match.match_id)
+            continue
+        features = link.features or {}
+        win = bool(me.get("win"))
+        peak = (tp.get("peak") or {}).get("win_prob")
+        costly = tp["costly"]
+        all_costly += sum(p["swing"] for p in costly)
+        mine = [p for p in costly if p["fault"] == "you"]
+        game = {
+            "match_id": match.match_id,
+            "queue_id": match.queue_id,
+            "game_end_ms": match.game_end_ms,
+            "champion": me.get("championName"),
+            "role": features.get("role"),
+            "win": win,
+            "peak": tp.get("peak"),
+            "thrown": (not win) and peak is not None and peak >= THROWN_PEAK,
+            "your_cost": round(sum(p["swing"] for p in mine), 4),
+            "worst": costly[0] if costly else None,
+        }
+        per_game.append(game)
+        for p in mine:
+            yours.append(
+                {
+                    **p,
+                    "pattern": _throw_pattern(p),
+                    "match_id": match.match_id,
+                    "champion": game["champion"],
+                    "win": win,
+                    "game_end_ms": match.game_end_ms,
+                }
+            )
+
+    counts: dict[str, dict[str, float]] = {}
+    for p in yours:
+        c = counts.setdefault(p["pattern"], {"count": 0, "cost": 0.0})
+        c["count"] += 1
+        c["cost"] += p["swing"]
+    patterns = sorted(
+        (
+            {"key": k, "label": THROW_PATTERNS[k], "count": int(v["count"]), "cost": round(v["cost"], 4)}
+            for k, v in counts.items()
+        ),
+        key=lambda x: x["cost"],
+    )
+    your_total = sum(p["swing"] for p in yours)
+    n = len(per_game)
+    return _jsonable(
+        {
+            "available": True,
+            "games": n,
+            "losses": sum(1 for g in per_game if not g["win"]),
+            "thrown": sum(1 for g in per_game if g["thrown"]),
+            "thrown_peak": THROWN_PEAK,
+            "your_plays": len(yours),
+            "your_cost_per_game": round(your_total / n, 4) if n else None,
+            "your_share": round(your_total / all_costly, 4) if all_costly < 0 else None,
+            "patterns": patterns,
+            "worst": sorted(yours, key=lambda p: p["swing"])[:6],
+            "per_game": per_game,
+        }
+    )

@@ -309,3 +309,64 @@ def test_heldout_importance_finds_the_signal() -> None:
         _logistic, frame[["x", "noise"]], frame["win"], ["x", "noise"], folds
     )
     assert pairs[0]["feature"] == "x"
+
+
+def _hand_timeline() -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Player 3 (team 100) is caught by two enemies alone; 20 seconds later the enemy takes Baron."""
+    participants = [{"participantId": i, "teamId": 100 if i <= 5 else 200} for i in range(1, 11)]
+    frames = []
+    for minute in range(31):
+        pf = {str(i): {"totalGold": 500 + 400 * minute, "xp": 500 * minute} for i in range(1, 11)}
+        frames.append({"timestamp": minute * 60_000, "participantFrames": pf, "events": []})
+    pick = {
+        "type": "CHAMPION_KILL",
+        "timestamp": 25 * 60_000,
+        "killerId": 7,
+        "victimId": 3,
+        "assistingParticipantIds": [8],
+    }
+    baron = {
+        "type": "ELITE_MONSTER_KILL",
+        "timestamp": 25 * 60_000 + 20_000,
+        "monsterType": "BARON_NASHOR",
+        "killerTeamId": 200,
+    }
+    late_kill = {"type": "CHAMPION_KILL", "timestamp": 28 * 60_000, "killerId": 1, "victimId": 9}
+    frames[25]["events"] = [pick, baron]
+    frames[28]["events"] = [late_kill]
+    return participants, {"info": {"frames": frames}}
+
+
+def test_turning_points_find_the_play_and_whose_it_was(trained) -> None:
+    _, model, _ = trained
+    participants, timeline = _hand_timeline()
+    tp = winprob.turning_points(model, timeline, participants, team_id=100, participant_id=3)
+    worst = tp["costly"][0]
+    assert worst["minute"] == 25.0
+    assert worst["swing"] < 0
+    assert worst["fault"] == "you"
+    assert worst["caught_alone"] is True
+    assert worst["enemy_objectives"] == ["baron"]
+    assert "Baron" in worst["title"]
+    assert worst["your_part"] <= 0
+    assert worst["win_prob_after"] < worst["win_prob_before"]
+    assert all(p["swing"] > 0 for p in tp["gains"])
+    # From the teammate's side the same play is costly but not their fault.
+    mate = winprob.turning_points(model, timeline, participants, team_id=100, participant_id=1)
+    assert next(p for p in mate["costly"] if p["minute"] == 25.0)["fault"] == "team"
+
+
+def test_play_descriptions() -> None:
+    ev = winprob.TeamEvent
+    play = [
+        ev(0, "kill_diff", 200, "kill", victim=3),
+        ev(1, "kill_diff", 100, "kill"),
+        ev(2, "kill_diff", 200, "kill"),
+        ev(3, "tower_diff", 200, "tower"),
+        ev(4, "tower_diff", 200, "tower"),
+    ]
+    title, detail = winprob._describe_play(play, 100, you_died=True, died_before=False)
+    assert title == "Lost a 1-for-2 fight, then the enemy took 2 towers"
+    assert detail == "You died in it."
+    title, _ = winprob._describe_play([ev(0, "baron_diff", 100, "baron")], 100, False, False)
+    assert title == "Your team took Baron"

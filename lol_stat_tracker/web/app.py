@@ -27,7 +27,7 @@ from lol_stat_tracker.riot_client import (
     RiotClient,
     _parse_rate_limits,
 )
-from lol_stat_tracker.web import service, writeup
+from lol_stat_tracker.web import queues, service, writeup
 from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
 from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob, utcnow
@@ -191,6 +191,12 @@ def create_app(
             headers={"Retry-After": str(exc.retry_after_seconds)},
         )
 
+    def _queue_or_422(queue: str) -> str:
+        try:
+            return queues.normalize(queue)
+        except queues.UnknownQueueGroup as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     def _player_or_404(session, puuid: str) -> Player:
         player = session.get(Player, puuid)
         if player is None:
@@ -260,17 +266,35 @@ def create_app(
             return service.job_dict(session, job)
 
     @app.get("/api/players/{puuid}/matches")
-    def get_matches(puuid: str, limit: int = 20) -> dict[str, Any]:
+    def get_matches(puuid: str, limit: int = 20, queue: str = queues.ALL) -> dict[str, Any]:
         limit = max(1, min(limit, 100))
+        queue = _queue_or_422(queue)
         with db.session() as session:
             _player_or_404(session, puuid)
-            return {"matches": service.recent_matches(session, puuid, limit)}
+            return {"matches": service.recent_matches(session, puuid, limit, queue)}
 
     @app.get("/api/players/{puuid}/champions")
-    def get_champions(puuid: str) -> dict[str, Any]:
+    def get_champions(puuid: str, queue: str = queues.ALL) -> dict[str, Any]:
+        queue = _queue_or_422(queue)
         with db.session() as session:
             _player_or_404(session, puuid)
-            return {"champions": service.champion_stats(session, puuid)}
+            return {"champions": service.champion_stats(session, puuid, queue)}
+
+    @app.get("/api/players/{puuid}/queues")
+    def get_queues(puuid: str) -> dict[str, Any]:
+        """Game modes the player has analyzed games in, for the site's mode filter."""
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            return {"queues": service.queue_options(session, puuid)}
+
+    @app.get("/api/players/{puuid}/throws")
+    def get_throws(puuid: str, games: int = 20, queue: str = queues.ALL) -> dict[str, Any]:
+        """The plays that cost the most win chance across recent games, and which ones were the player's own."""
+        games = max(1, min(games, 50))
+        queue = _queue_or_422(queue)
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            return service.throws(session, puuid, games, queue)
 
     @app.get("/api/players/{puuid}/matches/{match_id}")
     def get_match_detail(puuid: str, match_id: str) -> dict[str, Any]:
@@ -282,18 +306,32 @@ def create_app(
             return detail
 
     @app.get("/api/players/{puuid}/report")
-    def get_report(puuid: str) -> dict[str, Any]:
+    def get_report(puuid: str, queue: str = queues.ALL) -> dict[str, Any]:
+        """The coaching report. With a game mode, the same report built from only that mode's games."""
+        queue = _queue_or_422(queue)
         with db.session() as session:
             _player_or_404(session, puuid)
             report = session.get(PlayerReport, puuid)
             if report is None:
                 raise HTTPException(status_code=404, detail="No report yet. A sync has to finish first.")
+            generated_at = report.generated_at
+            if queue != queues.ALL:
+                filtered = service.queue_report(session, puuid, queue)
+                return {
+                    **filtered,
+                    "queue": queue,
+                    "generated_at": generated_at,
+                    # The AI note is about all of a player's games.
+                    "writeup_enabled": False,
+                }
+            body = {k: v for k, v in (report.report or {}).items() if k != "by_queue"}
             return {
                 "status": report.status,
                 "games_analyzed": report.games_analyzed,
-                "generated_at": report.generated_at,
-                "report": report.report,
-                "writeup_enabled": writer is not None and bool((report.report or {}).get("coaching")),
+                "generated_at": generated_at,
+                "queue": queues.ALL,
+                "report": body,
+                "writeup_enabled": writer is not None and bool(body.get("coaching")),
             }
 
     @app.post("/api/players/{puuid}/writeup")

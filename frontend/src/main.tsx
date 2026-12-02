@@ -41,6 +41,7 @@ export const router = createBrowserRouter([
           { path: "matches", element: <Matches /> },
           // Chart pages load on demand so the charting library isn't in the first download.
           { path: "matches/:matchId", lazy: async () => ({ Component: (await import("./pages/MatchDetail")).MatchDetail }) },
+          { path: "throws", lazy: async () => ({ Component: (await import("./pages/Throws")).Throws }) },
           { path: "trends", lazy: async () => ({ Component: (await import("./pages/Trends")).Trends }) },
           { path: "champions", element: <Champions /> },
           { path: "coaching", element: <Coaching /> },

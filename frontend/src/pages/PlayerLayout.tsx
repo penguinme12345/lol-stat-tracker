@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
+import { NavLink, Outlet, useLocation, useOutletContext, useParams } from "react-router";
 import { ApiError, api, isActive, type Job, type Player } from "../lib/api";
 import { fromSlug, rankLabel, serverLabel, timeAgo } from "../lib/format";
 import { Badge, ChampionBackdrop, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
-import { useReport } from "../lib/queries";
+import { useMode, useQueues, useReport } from "../lib/queries";
 
 export interface PlayerContext {
   player: Player;
@@ -18,6 +18,7 @@ const TABS = [
   { to: "", label: "Overview", end: true },
   { to: "matches", label: "Matches" },
   { to: "trends", label: "Trends" },
+  { to: "throws", label: "Throws" },
   { to: "champions", label: "Champions" },
   { to: "coaching", label: "Coaching" },
 ];
@@ -50,6 +51,7 @@ export function PlayerLayout() {
   const job = stateQuery.data?.job ?? null;
   // Report is also used by the Overview tab, so this shares the same cached request.
   const report = useReport(puuid ?? "");
+  const { search } = useLocation();
 
   // When a sync finishes, reload everything that depends on the player's games.
   const wasActive = useRef(false);
@@ -116,12 +118,14 @@ export function PlayerLayout() {
 
       <SyncBanner job={job} />
 
-      <nav className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label="Player sections">
-        <div className="flex min-w-max gap-5 border-b border-border sm:gap-7">
+      <div className="flex flex-col-reverse gap-3 border-b border-border sm:flex-row sm:items-end sm:justify-between">
+      <nav className="-mx-4 -mb-px overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label="Player sections">
+        <div className="flex min-w-max gap-5 sm:gap-7">
           {TABS.map((t, i) => (
             <NavLink
               key={t.label}
-              to={t.to}
+              // Keep the game mode filter when switching tabs.
+              to={{ pathname: t.to, search }}
               end={t.end}
               className={({ isActive: active }) =>
                 cx(
@@ -136,11 +140,41 @@ export function PlayerLayout() {
           ))}
         </div>
       </nav>
+      {!matchId && puuid && <ModePicker puuid={puuid} />}
+      </div>
 
       <div className="indexed">
         <Outlet context={{ player, job } satisfies PlayerContext} />
       </div>
     </div>
+  );
+}
+
+/** Game mode filter for every tab: all modes, or one queue (Ranked Solo, Flex, Draft, ...). */
+function ModePicker({ puuid }: { puuid: string }) {
+  const queues = useQueues(puuid);
+  const [mode, setMode] = useMode();
+  const options = queues.data ?? [];
+  // With one mode there's nothing to pick between; still show the picker if a link chose a mode.
+  if (options.length <= 2 && mode === "all") return null;
+  const known = options.some((o) => o.key === mode);
+  return (
+    <label className="flex items-center gap-2 pb-2 font-mono text-[11px] lowercase text-muted">
+      <span className="text-faint">mode</span>
+      <select
+        aria-label="Game mode"
+        value={mode}
+        onChange={(e) => setMode(e.target.value)}
+        className="h-8 rounded-sm border border-border-strong bg-surface px-2 font-sans text-sm normal-case text-text hover:border-muted"
+      >
+        {options.map((o) => (
+          <option key={o.key} value={o.key}>
+            {o.label} ({o.games})
+          </option>
+        ))}
+        {!known && <option value={mode}>{mode}</option>}
+      </select>
+    </label>
   );
 }
 

@@ -208,6 +208,8 @@ export interface Writeup {
 
 export interface ReportResponse {
   status: "ready" | "insufficient_games";
+  /** Game mode the report covers ("all" for every mode). */
+  queue?: string;
   /** The site has the optional AI write-up turned on and this report has coaching to write about. */
   writeup_enabled?: boolean;
   games_analyzed: number;
@@ -290,11 +292,81 @@ export interface KeyMoment {
   impact: number;
 }
 
+/** A stretch of play (a fight and what it led to) and how much it moved the win chance. */
+export interface TurningPoint {
+  minute: number;
+  end_minute: number;
+  title: string;
+  detail: string;
+  /** you: you died first, were caught alone or were already dead; shared: you died later in it; team: you didn't die. */
+  fault: "you" | "shared" | "team";
+  caught_alone: boolean;
+  you_died: boolean;
+  dead_before: boolean;
+  win_prob_before: number;
+  win_prob_after: number;
+  /** Change in win chance over the whole play, -1..1. */
+  swing: number;
+  /** Change from your own death(s) in the play alone. */
+  your_part: number;
+  enemy_objectives: string[];
+}
+
+export interface TurningPoints {
+  costly: TurningPoint[];
+  gains: TurningPoint[];
+  peak: { minute: number; win_prob: number } | null;
+  low: { minute: number; win_prob: number } | null;
+}
+
+export interface QueueOption {
+  key: string;
+  label: string;
+  games: number;
+}
+
+export interface ThrowPlay extends TurningPoint {
+  pattern: "caught_alone" | "before_objective" | "first_down" | "other";
+  match_id: string;
+  champion: string;
+  win: boolean;
+  game_end_ms: number;
+}
+
+export type Throws =
+  | {
+      available: true;
+      games: number;
+      losses: number;
+      thrown: number;
+      thrown_peak: number;
+      your_plays: number;
+      your_cost_per_game: number | null;
+      your_share: number | null;
+      patterns: { key: ThrowPlay["pattern"]; label: string; count: number; cost: number }[];
+      worst: ThrowPlay[];
+      per_game: {
+        match_id: string;
+        queue_id: number;
+        game_end_ms: number;
+        champion: string;
+        role: string | null;
+        win: boolean;
+        peak: { minute: number; win_prob: number } | null;
+        thrown: boolean;
+        your_cost: number;
+        worst: TurningPoint | null;
+      }[];
+    }
+  | { available: false; games_cached?: number; games_needed?: number };
+
 export type WinProbability =
   | {
       available: true;
       series: { minute: number; win_prob: number }[];
       moments: KeyMoment[];
+      /** Absent from servers older than this feature. */
+      turning_points?: TurningPoints;
       your_events_total_impact: number | null;
       model: {
         games: number;
@@ -369,12 +441,16 @@ export const api = {
   refresh: (puuid: string) => request<{ job: Job }>(`/api/players/${puuid}/refresh`, { method: "POST" }),
   writeup: (puuid: string) => request<Writeup & { cached: boolean }>(`/api/players/${puuid}/writeup`, { method: "POST" }),
   job: (id: number) => request<Job>(`/api/jobs/${id}`),
-  matches: (puuid: string, limit = 20) =>
-    request<{ matches: MatchRow[] }>(`/api/players/${puuid}/matches?limit=${limit}`),
+  matches: (puuid: string, limit = 20, mode = "all") =>
+    request<{ matches: MatchRow[] }>(`/api/players/${puuid}/matches?limit=${limit}&queue=${mode}`),
   match: (puuid: string, matchId: string) =>
     request<MatchDetail>(`/api/players/${puuid}/matches/${encodeURIComponent(matchId)}`),
-  champions: (puuid: string) => request<{ champions: ChampionStat[] }>(`/api/players/${puuid}/champions`),
-  report: (puuid: string) => request<ReportResponse>(`/api/players/${puuid}/report`),
+  champions: (puuid: string, mode = "all") =>
+    request<{ champions: ChampionStat[] }>(`/api/players/${puuid}/champions?queue=${mode}`),
+  report: (puuid: string, mode = "all") => request<ReportResponse>(`/api/players/${puuid}/report?queue=${mode}`),
+  queues: (puuid: string) => request<{ queues: QueueOption[] }>(`/api/players/${puuid}/queues`),
+  throws: (puuid: string, mode = "all", games = 20) =>
+    request<Throws>(`/api/players/${puuid}/throws?games=${games}&queue=${mode}`),
 };
 
 export const isActive = (job: Job | null | undefined) => job?.status === "queued" || job?.status === "running";

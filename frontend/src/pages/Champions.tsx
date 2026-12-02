@@ -1,11 +1,12 @@
 import { Badge, ChampionIcon, EmptyState, ErrorState, Skeleton, cx } from "../components/ui";
 import { num, pct, roleLabel, signed } from "../lib/format";
-import { useChampions } from "../lib/queries";
+import { useChampions, useMode } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
 export function Champions() {
   const { player } = usePlayer();
-  const champions = useChampions(player.puuid);
+  const [mode] = useMode();
+  const champions = useChampions(player.puuid, mode);
 
   if (champions.isPending) return <Skeleton className="h-96" />;
   if (champions.isError) return <ErrorState error={champions.error} />;

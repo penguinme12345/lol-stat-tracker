@@ -1,10 +1,11 @@
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import type { MatchRow } from "../lib/api";
 import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
 import { ChampionIcon, cx } from "./ui";
 
 export function MatchList({ matches }: { matches: MatchRow[] }) {
   const { server, slug } = useParams();
+  const { search } = useLocation();
   const base = `/p/${server}/${encodeURIComponent(slug ?? "")}`;
   return (
     <ul className="divide-y divide-border overflow-hidden rounded-sm border border-border">
@@ -13,7 +14,7 @@ export function MatchList({ matches }: { matches: MatchRow[] }) {
         return (
           <li key={m.match_id}>
             <Link
-              to={`${base}/matches/${m.match_id}`}
+              to={`${base}/matches/${m.match_id}${search}`}
               className={cx(
                 "group flex items-center gap-3 border-l-2 px-3 py-2.5 transition-colors hover:bg-surface sm:gap-5 sm:px-4",
                 win ? "border-l-win" : "border-l-loss/70",

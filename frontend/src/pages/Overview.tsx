@@ -1,15 +1,17 @@
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { MatchList } from "../components/MatchList";
 import { Badge, Card, ChampionIcon, EmptyState, ErrorState, Label, ProgressBar, ResultChip, Skeleton, Stat, StatStrip } from "../components/ui";
 import { isActive } from "../lib/api";
 import { num, pct } from "../lib/format";
-import { useMatches, useReport } from "../lib/queries";
+import { useMatches, useMode, useReport } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
 export function Overview() {
   const { player, job } = usePlayer();
-  const report = useReport(player.puuid);
-  const matches = useMatches(player.puuid, 10);
+  const [mode] = useMode();
+  const { search } = useLocation();
+  const report = useReport(player.puuid, mode);
+  const matches = useMatches(player.puuid, 10, mode);
 
   if (report.isPending || matches.isPending) return <OverviewSkeleton />;
   if (report.isError) return <ErrorState error={report.error} />;
@@ -67,7 +69,7 @@ export function Overview() {
                   <ProgressBar value={coaching.performance.value} max={100} />
                 </div>
               )}
-              <Link to="coaching" className="inline-block font-mono text-xs text-accent hover:underline">
+              <Link to={{ pathname: "coaching", search }} className="inline-block font-mono text-xs text-accent hover:underline">
                 see full coaching →
               </Link>
             </div>
@@ -105,7 +107,7 @@ export function Overview() {
       <div>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="card-label font-mono text-xs lowercase tracking-wide text-muted">Recent games</h2>
-          <Link to="matches" className="font-mono text-xs text-accent hover:underline">
+          <Link to={{ pathname: "matches", search }} className="font-mono text-xs text-accent hover:underline">
             all matches →
           </Link>
         </div>

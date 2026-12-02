@@ -3,7 +3,7 @@ import { Card, EmptyState, ErrorState, Skeleton, Stat, StatStrip } from "../comp
 import type { MatchRow } from "../lib/api";
 import { C, axisTick, gridProps, tooltipStyle } from "../lib/chartTheme";
 import { pct } from "../lib/format";
-import { useMatches, useReport } from "../lib/queries";
+import { useMatches, useMode, useReport } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
 const LINE = C.accent;
@@ -35,8 +35,9 @@ function rolling(values: number[], window: number) {
 
 export function Trends() {
   const { player } = usePlayer();
-  const matches = useMatches(player.puuid, 100);
-  const report = useReport(player.puuid);
+  const [mode] = useMode();
+  const matches = useMatches(player.puuid, 100, mode);
+  const report = useReport(player.puuid, mode);
 
   if (matches.isPending) return <Skeleton className="h-96" />;
   if (matches.isError) return <ErrorState error={matches.error} />;
