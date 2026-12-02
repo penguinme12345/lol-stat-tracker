@@ -150,7 +150,8 @@ def create_app(
             db.create_all()
         try:
             with db.session() as session:
-                bundle.import_bundle(session)
+                # A server that trains its own models keeps them; the bundle only fills gaps.
+                bundle.import_bundle(session, keep_server_trained=settings.server_training)
         except Exception:
             logger.exception("Couldn't load the bundled models; the site runs without them")
         if run_worker:

@@ -125,3 +125,25 @@ def test_pc_commands_explain_missing_pieces(tmp_path, monkeypatch, capsys) -> No
 def test_server_training_setting(monkeypatch, value, expected) -> None:
     monkeypatch.setenv("SERVER_TRAINING", value)
     assert Settings().server_training is expected
+
+
+def test_server_trained_models_survive_a_restart_when_training_on_server(tmp_path) -> None:
+    pc_db = Database(f"sqlite:///{tmp_path / 'pc.db'}")
+    pc_db.create_all()
+    with pc_db.session() as session:
+        registry.save_model(session, population.BENCHMARK_NAME, {"from": "pc"}, population.POPULATION_VERSION, 1, {})
+    with pc_db.session() as session:
+        bundle.export(session, tmp_path / "out")
+
+    server = Database(f"sqlite:///{tmp_path / 'server.db'}")
+    server.create_all()
+    with server.session() as session:
+        registry.save_model(
+            session, population.BENCHMARK_NAME, {"from": "server"}, population.POPULATION_VERSION, 9, {}
+        )
+    with server.session() as session:
+        assert bundle.import_bundle(session, tmp_path / "out", keep_server_trained=True) == []
+        assert registry.active_row(session, population.BENCHMARK_NAME).n_games == 9
+    # A server that doesn't train takes the PC's model instead.
+    with server.session() as session:
+        assert bundle.import_bundle(session, tmp_path / "out") == [population.BENCHMARK_NAME]

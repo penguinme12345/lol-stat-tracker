@@ -59,8 +59,12 @@ def export(session: Session, out_dir: Path | None = None) -> list[dict[str, Any]
     return entries
 
 
-def import_bundle(session: Session, bundle_dir: Path | None = None) -> list[str]:
-    """Make each bundled model the active one unless it already is. Returns the names imported."""
+def import_bundle(session: Session, bundle_dir: Path | None = None, keep_server_trained: bool = False) -> list[str]:
+    """Make each bundled model the active one unless it already is. Returns the names imported.
+
+    With keep_server_trained, a model the server trained itself (no bundle checksum) stays active; the bundle only
+    fills in models the server doesn't have yet.
+    """
     bundle_dir = bundle_dir or BUNDLE_DIR
     manifest_path = bundle_dir / MANIFEST
     if not manifest_path.exists():
@@ -73,8 +77,10 @@ def import_bundle(session: Session, bundle_dir: Path | None = None) -> list[str]
             logger.error("Bundled model %s doesn't match its manifest; skipped", entry["name"])
             continue
         current = registry.active_row(session, entry["name"], entry["feature_version"])
-        if current is not None and (current.metrics or {}).get("bundle_sha256") == sha:
-            continue
+        if current is not None:
+            current_sha = (current.metrics or {}).get("bundle_sha256")
+            if current_sha == sha or (keep_server_trained and current_sha is None):
+                continue
         session.execute(update(MLModel).where(MLModel.name == entry["name"]).values(active=False))
         session.add(
             MLModel(
