@@ -44,8 +44,5 @@ def get_api_key(cli_key: str | None = None) -> str:
 
     api_key = cli_key or os.getenv("RIOT_API_KEY")
     if not api_key:
-        raise ValueError(
-            "Missing Riot API key. Add RIOT_API_KEY to your project .env file or pass --api-key."
-        )
+        raise ValueError("Missing Riot API key. Add RIOT_API_KEY to your project .env file or pass --api-key.")
     return api_key
-

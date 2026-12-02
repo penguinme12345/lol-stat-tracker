@@ -1,14 +1,17 @@
-"""FastAPI backend for desktop app integration."""
+"""FastAPI backend for the tracker UI."""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any
+import logging
+import os
+import re
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from lol_stat_tracker.config import MANIFEST_PATH, METRICS_PATH, RAW_DIR, TIMELINE_DIR
 from lol_stat_tracker.features import build_dataset
@@ -21,25 +24,60 @@ from lol_stat_tracker.insights import (
     last_game_payload,
     weekly_summary_payload,
 )
-from lol_stat_tracker.train import train_win_model
+from lol_stat_tracker.riot_client import RiotAPIError, resolve_region
 from lol_stat_tracker.timeline import timeline_summary_for_match
+from lol_stat_tracker.train import train_win_model
 
-app = FastAPI(title="LoL Coach Tracker API", version="1.0.0")
+logger = logging.getLogger(__name__)
+
+# The desktop shell loads index.html from file://, which browsers report as Origin "null".
+# Local dev servers for the upcoming web UI are allowed too. Override with ALLOWED_ORIGINS.
+DEFAULT_ALLOWED_ORIGINS = "null,http://localhost:5173,http://127.0.0.1:5173"
+
+
+def _allowed_origins() -> list[str]:
+    raw = os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS)
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+app = FastAPI(title="LoL Coach Tracker API", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins(),
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
+
+T = TypeVar("T")
+
+
+def _run(action: Callable[[], T]) -> T:
+    """Turn expected failures into readable 4xx errors and hide internals of unexpected ones."""
+    try:
+        return action()
+    except HTTPException:
+        raise
+    except RiotAPIError as exc:
+        status = exc.status_code if exc.status_code in {400, 403, 404} else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error")
+        raise HTTPException(status_code=500, detail="Something went wrong. Check the backend log.") from exc
 
 
 class SyncRequest(BaseModel):
     game_name: str = Field(min_length=1)
     tag_line: str = Field(min_length=1)
-    region: str = Field(default="americas", pattern="^(americas|europe|asia)$")
-    api_key: str | None = Field(default=None)
+    region: str = Field(default="americas", description="Routing region (americas/europe/asia/sea) or server (na1)")
     count: int = Field(default=100, ge=1, le=500)
+
+    @field_validator("region")
+    @classmethod
+    def _valid_region(cls, value: str) -> str:
+        return resolve_region(value)
 
 
 class BuildResponse(BaseModel):
@@ -90,83 +128,65 @@ def health() -> dict[str, str]:
 
 @app.post("/sync")
 def sync_matches(payload: SyncRequest) -> dict[str, Any]:
-    try:
-        saved = ingest_matches(
+    saved = _run(
+        lambda: ingest_matches(
             game_name=payload.game_name,
             tag_line=payload.tag_line,
             region=payload.region,
-            api_key=payload.api_key,
             count=payload.count,
         )
-        return {"new_matches_downloaded": saved}
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    )
+    return {"new_matches_downloaded": saved}
 
 
 @app.post("/build", response_model=BuildResponse)
 def build() -> BuildResponse:
-    try:
-        return BuildResponse(dataset_path=build_dataset())
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return BuildResponse(dataset_path=_run(build_dataset))
 
 
 @app.post("/train", response_model=TrainResponse)
 def train() -> TrainResponse:
-    try:
-        metrics_path = train_win_model()
-        metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-        return TrainResponse(metrics_path=metrics_path, metrics=metrics)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    metrics_path = _run(train_win_model)
+    metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+    return TrainResponse(metrics_path=metrics_path, metrics=metrics)
 
 
 @app.get("/last-game", response_model=ReportResponse)
 def last_game() -> ReportResponse:
-    try:
-        report_path = build_last_game_report()
-        return ReportResponse(report_path=report_path, data=last_game_payload())
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    report_path = _run(build_last_game_report)
+    return ReportResponse(report_path=report_path, data=_run(last_game_payload))
 
 
 @app.get("/weekly", response_model=ReportResponse)
 def weekly() -> ReportResponse:
-    try:
-        report_path = build_weekly_summary()
-        return ReportResponse(report_path=report_path, data=weekly_summary_payload())
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    report_path = _run(build_weekly_summary)
+    return ReportResponse(report_path=report_path, data=_run(weekly_summary_payload))
 
 
 @app.get("/metrics")
 def metrics() -> dict[str, Any]:
-    try:
-        if not METRICS_PATH.exists():
-            raise ValueError("Metrics file not found. Run /train first.")
-        return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not METRICS_PATH.exists():
+        raise HTTPException(status_code=404, detail="Metrics file not found. Run /train first.")
+    return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
 
 
 @app.get("/api/intelligence/report", response_model=IntelligenceResponse)
 def intelligence_report() -> IntelligenceResponse:
-    try:
-        payload = intelligence_report_payload()
-        return IntelligenceResponse(**payload)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IntelligenceResponse(**_run(lambda: intelligence_report_payload()))
 
 
 @app.get("/api/intelligence/deep-report")
 def intelligence_deep_report() -> dict[str, Any]:
-    try:
-        return intelligence_deep_report_payload()
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _run(lambda: intelligence_deep_report_payload())
+
+
+_MATCH_ID_PATTERN = re.compile(r"^[A-Z0-9]{2,5}_\d{1,20}$")
 
 
 def _load_match_and_timeline(match_id: str) -> tuple[dict[str, Any], dict[str, Any] | None, str]:
+    # match_id becomes part of a file path, so only accept the Riot format (e.g. NA1_5012345678).
+    if not _MATCH_ID_PATTERN.match(match_id):
+        raise HTTPException(status_code=400, detail="Invalid match id.")
     raw_path = RAW_DIR / f"{match_id}.json"
     if not raw_path.exists():
         raise HTTPException(status_code=404, detail=f"Match not found in cache: {match_id}")
@@ -233,4 +253,3 @@ def timeline_summary(match_id: str) -> dict[str, Any]:
             "time_to_first_tower_min": summary["features"].get("time_to_first_tower_min", 0.0),
         },
     }
-

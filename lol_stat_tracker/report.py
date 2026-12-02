@@ -107,4 +107,3 @@ def render_weekly_markdown(
 ## Win-State Analytics
 {win_state_lines}
 """
-

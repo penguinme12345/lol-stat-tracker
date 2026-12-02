@@ -35,7 +35,12 @@ def _format_goal(feature: str, direction: str, target: float) -> str:
     comparator = ">=" if direction == "increase" else "<="
     if feature in {"gold_diff_10", "xp_diff_10", "cs_diff_10", "gold_10", "xp_10", "cs_10"}:
         return f"Increase {nice} {comparator} {target:.0f}"
-    if feature in {"dragon_participation_rate", "baron_participation_rate", "turret_participation_rate", "damage_share"}:
+    if feature in {
+        "dragon_participation_rate",
+        "baron_participation_rate",
+        "turret_participation_rate",
+        "damage_share",
+    }:
         return f"Target {nice} {comparator} {target:.0%}"
     return f"Target {nice} {comparator} {target:.2f}"
 
@@ -147,7 +152,9 @@ def _streak_count(values: list[bool]) -> int:
     return count
 
 
-def _build_visible_tags(df: pd.DataFrame, win_state: dict[str, Any], archetype: str, momentum_label: str) -> list[dict[str, Any]]:
+def _build_visible_tags(
+    df: pd.DataFrame, win_state: dict[str, Any], archetype: str, momentum_label: str
+) -> list[dict[str, Any]]:
     tags: list[dict[str, Any]] = []
     last10 = df.tail(10)
     last20 = df.tail(20)
@@ -198,20 +205,50 @@ def _build_visible_tags(df: pd.DataFrame, win_state: dict[str, Any], archetype: 
         add_tag("⚠️ Lead Gambler", "⚠️", "warning", "Throw rate is above 40%", persistence=recent_throw_rate)
     elif avg_late_death > 0.22:
         late_death_recent = float(last20.get("death_rate_after_15", pd.Series(dtype=float)).mean() or 0.0)
-        add_tag("☠️ Late Game Risk", "☠️", "warning", "High death rate after 15 minutes", persistence=min(1.0, late_death_recent / 0.30))
+        add_tag(
+            "☠️ Late Game Risk",
+            "☠️",
+            "warning",
+            "High death rate after 15 minutes",
+            persistence=min(1.0, late_death_recent / 0.30),
+        )
     elif float(df.get("ahead_at_10", pd.Series(dtype=float)).mean() or 0.0) > 0.55 and float(df["win"].mean()) < 0.5:
         lead_drop_recent = float(last20.get("ahead_at_10", pd.Series(dtype=float)).mean() or 0.0)
-        add_tag("🪤 Lead Dropper", "🪤", "warning", "Frequently ahead early but not converting wins", persistence=lead_drop_recent)
+        add_tag(
+            "🪤 Lead Dropper",
+            "🪤",
+            "warning",
+            "Frequently ahead early but not converting wins",
+            persistence=lead_drop_recent,
+        )
 
     if float(df.get("deaths_before_baron_60s", pd.Series(dtype=float)).mean() or 0.0) >= 0.30:
         baron_risk_recent = float(last20.get("deaths_before_baron_60s", pd.Series(dtype=float)).mean() or 0.0)
-        add_tag("💀 Baron Window Risk", "💀", "warning", "Frequent deaths within 60s before Baron", persistence=min(1.0, baron_risk_recent))
+        add_tag(
+            "💀 Baron Window Risk",
+            "💀",
+            "warning",
+            "Frequent deaths within 60s before Baron",
+            persistence=min(1.0, baron_risk_recent),
+        )
     if float(df.get("deaths_before_dragon_60s", pd.Series(dtype=float)).mean() or 0.0) >= 0.40:
         dragon_risk_recent = float(last20.get("deaths_before_dragon_60s", pd.Series(dtype=float)).mean() or 0.0)
-        add_tag("🐉 Dragon Donor", "🐉", "warning", "Frequent deaths around dragon windows", persistence=min(1.0, dragon_risk_recent))
+        add_tag(
+            "🐉 Dragon Donor",
+            "🐉",
+            "warning",
+            "Frequent deaths around dragon windows",
+            persistence=min(1.0, dragon_risk_recent),
+        )
     if float(df.get("vision_control_ratio", pd.Series(dtype=float)).mean() or 0.0) < 0.25:
         vision_recent = float(last20.get("vision_control_ratio", pd.Series(dtype=float)).mean() or 0.0)
-        add_tag("🧠 Vision Blindspot", "🧠", "warning", "Low early map information conversion", persistence=1.0 - _clamp(vision_recent / 0.35, 0.0, 1.0))
+        add_tag(
+            "🧠 Vision Blindspot",
+            "🧠",
+            "warning",
+            "Low early map information conversion",
+            persistence=1.0 - _clamp(vision_recent / 0.35, 0.0, 1.0),
+        )
 
     if avg_kills >= 6 and avg_deaths >= 5:
         add_tag("🧨 Glass Cannon", "🧨", "playstyle", "High kill output with high risk profile")
@@ -233,23 +270,67 @@ def _build_visible_tags(df: pd.DataFrame, win_state: dict[str, Any], archetype: 
     if float(df.get("damage_per_gold", pd.Series(dtype=float)).mean() or 0.0) >= 1.8:
         add_tag("💥 Damage Engine", "💥", "playstyle", "Converts resources into high impact damage")
 
-    prev10 = df.iloc[max(0, len(df) - 20): len(df) - 10]
-    lane_streak = _streak_count(list((last10.get("gold_diff_10", pd.Series(dtype=float)).fillna(0) >= 400).astype(bool)))
+    prev10 = df.iloc[max(0, len(df) - 20) : len(df) - 10]
+    lane_streak = _streak_count(
+        list((last10.get("gold_diff_10", pd.Series(dtype=float)).fillna(0) >= 400).astype(bool))
+    )
     if lane_streak >= 3:
-        add_tag(f"🔥 Lane Dominator ({lane_streak})", "🔥", "progress", "Sustained early-lane gold advantage", persistence=min(1.0, lane_streak / 8.0))
+        add_tag(
+            f"🔥 Lane Dominator ({lane_streak})",
+            "🔥",
+            "progress",
+            "Sustained early-lane gold advantage",
+            persistence=min(1.0, lane_streak / 8.0),
+        )
     obj_clean_streak = _streak_count(
-        list(((last10.get("deaths_before_dragon_60s", 0).fillna(0) + last10.get("deaths_before_baron_60s", 0).fillna(0)) == 0).astype(bool))
+        list(
+            (
+                (
+                    last10.get("deaths_before_dragon_60s", 0).fillna(0)
+                    + last10.get("deaths_before_baron_60s", 0).fillna(0)
+                )
+                == 0
+            ).astype(bool)
+        )
     )
     if obj_clean_streak >= 5:
-        add_tag("🎯 Quest Completion Streak", "🎯", "progress", "No objective-window deaths streak", persistence=min(1.0, obj_clean_streak / 8.0))
-    if not prev10.empty and float(last10.get("gold_diff_10", pd.Series(dtype=float)).mean()) > float(prev10.get("gold_diff_10", pd.Series(dtype=float)).mean()):
-        growth = float(last10.get("gold_diff_10", pd.Series(dtype=float)).mean()) - float(prev10.get("gold_diff_10", pd.Series(dtype=float)).mean())
-        add_tag("📈 Climbing", "📈", "momentum", "Gold diff @10 improving vs previous block", persistence=_clamp(growth / 600.0, 0.0, 1.0))
+        add_tag(
+            "🎯 Quest Completion Streak",
+            "🎯",
+            "progress",
+            "No objective-window deaths streak",
+            persistence=min(1.0, obj_clean_streak / 8.0),
+        )
+    if not prev10.empty and float(last10.get("gold_diff_10", pd.Series(dtype=float)).mean()) > float(
+        prev10.get("gold_diff_10", pd.Series(dtype=float)).mean()
+    ):
+        growth = float(last10.get("gold_diff_10", pd.Series(dtype=float)).mean()) - float(
+            prev10.get("gold_diff_10", pd.Series(dtype=float)).mean()
+        )
+        add_tag(
+            "📈 Climbing",
+            "📈",
+            "momentum",
+            "Gold diff @10 improving vs previous block",
+            persistence=_clamp(growth / 600.0, 0.0, 1.0),
+        )
 
     if float(last10["win"].mean()) >= 0.70:
-        add_tag("🔥 Hot Streak", "🔥", "momentum", "Last 10 games showing strong conversion", persistence=float(last10["win"].mean()))
+        add_tag(
+            "🔥 Hot Streak",
+            "🔥",
+            "momentum",
+            "Last 10 games showing strong conversion",
+            persistence=float(last10["win"].mean()),
+        )
     elif float(last10["win"].mean()) <= 0.35:
-        add_tag("❄️ Slump Detected", "❄️", "momentum", "Recent block is underperforming", persistence=1.0 - float(last10["win"].mean()))
+        add_tag(
+            "❄️ Slump Detected",
+            "❄️",
+            "momentum",
+            "Recent block is underperforming",
+            persistence=1.0 - float(last10["win"].mean()),
+        )
 
     add_tag(momentum_label, "📊", "momentum", "Rolling trend indicator", persistence=0.6)
 
@@ -280,11 +361,17 @@ def _archetype_rankings(df: pd.DataFrame, feature_weights: dict[str, float]) -> 
         return total
 
     archetypes = {
-        "🗡️ High-Pressure Assassin": score(["solo_kills", "kills_near_enemy_turret", "gold_diff_10", "aggression_index"]),
+        "🗡️ High-Pressure Assassin": score(
+            ["solo_kills", "kills_near_enemy_turret", "gold_diff_10", "aggression_index"]
+        ),
         "👑 Solo Carry": score(["damage_share", "gold_share", "kill_share"]),
         "🔥 Snowball Specialist": score(["gold_diff_10", "ahead_at_15", "turret_participation_rate"]),
-        "🧠 Strategic Closer": score(["objective_discipline_index", "vision_control_ratio", "baron_participation_rate"]),
-        "🎯 Objective General": score(["dragon_participation_rate", "baron_participation_rate", "turret_participation_rate"]),
+        "🧠 Strategic Closer": score(
+            ["objective_discipline_index", "vision_control_ratio", "baron_participation_rate"]
+        ),
+        "🎯 Objective General": score(
+            ["dragon_participation_rate", "baron_participation_rate", "turret_participation_rate"]
+        ),
         "⚔️ Duelist": score(["solo_kills", "aggression_index", "clutch_index"]),
         "🌾 Scaling Farmer": score(["cs_per_min", "gold_per_min", "farming_discipline_index"]),
         "🧱 Lead Protector": score(["ahead_at_15", "turret_participation_rate"]) - score(["death_rate_after_15"]),
@@ -304,16 +391,32 @@ def _behavioral_dimensions(df: pd.DataFrame, context_df: pd.DataFrame) -> dict[s
         return int(round(_clamp(pct, 0.0, 1.0) * 100.0))
 
     return {
-        "early_pressure": score("gold_diff_10", float(df.get("gold_diff_10", pd.Series(dtype=float)).mean() or 0.0), True),
-        "lead_stability": score("ahead_at_15", float(df.get("ahead_at_15", pd.Series(dtype=float)).mean() or 0.0), True),
-        "late_game_control": score("death_rate_after_15", float(df.get("death_rate_after_15", pd.Series(dtype=float)).mean() or 0.0), False),
-        "objective_fight_impact": score("objective_discipline_index", float(df.get("objective_discipline_index", pd.Series(dtype=float)).mean() or 0.0), True),
+        "early_pressure": score(
+            "gold_diff_10", float(df.get("gold_diff_10", pd.Series(dtype=float)).mean() or 0.0), True
+        ),
+        "lead_stability": score(
+            "ahead_at_15", float(df.get("ahead_at_15", pd.Series(dtype=float)).mean() or 0.0), True
+        ),
+        "late_game_control": score(
+            "death_rate_after_15", float(df.get("death_rate_after_15", pd.Series(dtype=float)).mean() or 0.0), False
+        ),
+        "objective_fight_impact": score(
+            "objective_discipline_index",
+            float(df.get("objective_discipline_index", pd.Series(dtype=float)).mean() or 0.0),
+            True,
+        ),
         "combat_efficiency": score("kda", float(df.get("kda", pd.Series(dtype=float)).mean() or 0.0), True),
         "consistency": score("deaths", float(df.get("deaths", pd.Series(dtype=float)).std() or 0.0), False),
-        "map_presence": score("vision_control_ratio", float(df.get("vision_control_ratio", pd.Series(dtype=float)).mean() or 0.0), True),
-        "snowball_efficiency": score("gold_diff_10_to_15", float(df.get("gold_diff_10_to_15", pd.Series(dtype=float)).mean() or 0.0), True),
+        "map_presence": score(
+            "vision_control_ratio", float(df.get("vision_control_ratio", pd.Series(dtype=float)).mean() or 0.0), True
+        ),
+        "snowball_efficiency": score(
+            "gold_diff_10_to_15", float(df.get("gold_diff_10_to_15", pd.Series(dtype=float)).mean() or 0.0), True
+        ),
         "risk_index": score("deaths", float(df.get("deaths", pd.Series(dtype=float)).mean() or 0.0), False),
-        "clutch_reliability": score("clutch_index", float(df.get("clutch_index", pd.Series(dtype=float)).mean() or 0.0), True),
+        "clutch_reliability": score(
+            "clutch_index", float(df.get("clutch_index", pd.Series(dtype=float)).mean() or 0.0), True
+        ),
     }
 
 
@@ -433,7 +536,9 @@ def _category_tiers(df: pd.DataFrame, context_df: pd.DataFrame, win_state: dict[
 
         weighted_percentile = raw_percentile * variance_weight + 0.5 * (1.0 - variance_weight)
         tier = _tier_from_percentile(weighted_percentile)
-        tier_confidence = _tier_confidence(context_df, series_name, df.get(series_name, pd.Series(dtype=float)).tail(20))
+        tier_confidence = _tier_confidence(
+            context_df, series_name, df.get(series_name, pd.Series(dtype=float)).tail(20)
+        )
         return {
             "tier": tier,
             "percentile": round(weighted_percentile, 3),
@@ -454,10 +559,22 @@ def _category_tiers(df: pd.DataFrame, context_df: pd.DataFrame, win_state: dict[
     return {
         "early_game": mk("Early Game", "ahead_at_10", early_value, True, f"Ahead at 10 in {early_value:.0%} of games"),
         "mid_game": mk("Mid Game", "ahead_at_15", mid_value, True, f"Lead conversion {mid_value:.0%}"),
-        "late_game": mk("Late Game", "death_rate_after_15", late_value, False, f"Death rate after 15: {late_value:.2f}/min"),
-        "objective_control": mk("Objective Control", "objective_discipline_index", obj_value, True, f"Objective discipline index {obj_value:.2f}"),
-        "fighting_impact": mk("Fighting Impact", "aggression_index", fight_value, True, f"Aggression index {fight_value:.2f}"),
-        "consistency": mk("Consistency", "deaths", consistency_value, False, f"Death volatility {consistency_value:.2f}"),
+        "late_game": mk(
+            "Late Game", "death_rate_after_15", late_value, False, f"Death rate after 15: {late_value:.2f}/min"
+        ),
+        "objective_control": mk(
+            "Objective Control",
+            "objective_discipline_index",
+            obj_value,
+            True,
+            f"Objective discipline index {obj_value:.2f}",
+        ),
+        "fighting_impact": mk(
+            "Fighting Impact", "aggression_index", fight_value, True, f"Aggression index {fight_value:.2f}"
+        ),
+        "consistency": mk(
+            "Consistency", "deaths", consistency_value, False, f"Death volatility {consistency_value:.2f}"
+        ),
     }
 
 
@@ -469,17 +586,57 @@ def _build_quests(df: pd.DataFrame, tier_ratings: dict[str, dict[str, Any]]) -> 
 
     if "early_game" in names:
         current = int((last10.get("gold_diff_10", pd.Series(dtype=float)).fillna(0) >= 600).sum())
-        quests.append({"title": "Build +600g lead by 10 minutes", "current": current, "target": 10, "unit": "games", "completed": current >= 10})
+        quests.append(
+            {
+                "title": "Build +600g lead by 10 minutes",
+                "current": current,
+                "target": 10,
+                "unit": "games",
+                "completed": current >= 10,
+            }
+        )
     if "objective_control" in names:
-        current = int(((last10.get("deaths_before_dragon_60s", 0).fillna(0) + last10.get("deaths_before_baron_60s", 0).fillna(0)) == 0).sum())
-        quests.append({"title": "No objective-window deaths", "current": current, "target": 3, "unit": "games", "completed": current >= 3})
+        current = int(
+            (
+                (
+                    last10.get("deaths_before_dragon_60s", 0).fillna(0)
+                    + last10.get("deaths_before_baron_60s", 0).fillna(0)
+                )
+                == 0
+            ).sum()
+        )
+        quests.append(
+            {
+                "title": "No objective-window deaths",
+                "current": current,
+                "target": 3,
+                "unit": "games",
+                "completed": current >= 3,
+            }
+        )
     if "late_game" in names or "consistency" in names:
         current = int((last10.get("deaths", pd.Series(dtype=float)).fillna(0) <= 3).sum())
-        quests.append({"title": "Maintain <=3 deaths", "current": current, "target": 5, "unit": "games", "completed": current >= 5})
+        quests.append(
+            {
+                "title": "Maintain <=3 deaths",
+                "current": current,
+                "target": 5,
+                "unit": "games",
+                "completed": current >= 5,
+            }
+        )
 
     if len(quests) < 3:
         current = int((last10.get("ahead_at_10", pd.Series(dtype=float)).fillna(0) == 1).sum())
-        quests.append({"title": "Convert early pressure to map control", "current": current, "target": 6, "unit": "games", "completed": current >= 6})
+        quests.append(
+            {
+                "title": "Convert early pressure to map control",
+                "current": current,
+                "target": 6,
+                "unit": "games",
+                "completed": current >= 6,
+            }
+        )
 
     return quests[:3]
 
@@ -517,7 +674,9 @@ def _niche_improvement_actions(ranked: list[dict[str, Any]], df: pd.DataFrame) -
     return unique_actions
 
 
-def generate_intelligence_report(df: pd.DataFrame, metrics: dict[str, Any], model: Any, early_model: Any) -> dict[str, Any]:
+def generate_intelligence_report(
+    df: pd.DataFrame, metrics: dict[str, Any], model: Any, early_model: Any
+) -> dict[str, Any]:
     if df.empty:
         raise ValueError("No data available for intelligence report.")
 
@@ -719,7 +878,7 @@ def _generative_ai_breakdown(
     recent_avg_prob = float(pd.Series(recent_probs).mean())
 
     last10 = df.tail(10)
-    prev10 = df.iloc[max(0, len(df) - 20): len(df) - 10]
+    prev10 = df.iloc[max(0, len(df) - 20) : len(df) - 10]
     gold10_now = float(last10.get("gold_diff_10", pd.Series(dtype=float)).mean() or 0.0)
     gold10_prev = float(prev10.get("gold_diff_10", pd.Series(dtype=float)).mean() or gold10_now)
     trend_bonus = _clamp((gold10_now - gold10_prev) / 1500.0, -0.08, 0.08)
@@ -735,10 +894,14 @@ def _generative_ai_breakdown(
         "gold_diff_10_to_15_avg": round(float(df.get("gold_diff_10_to_15", pd.Series(dtype=float)).mean() or 0.0), 2),
         "xp_diff_10_to_15_avg": round(float(df.get("xp_diff_10_to_15", pd.Series(dtype=float)).mean() or 0.0), 2),
         "cs_diff_10_to_15_avg": round(float(df.get("cs_diff_10_to_15", pd.Series(dtype=float)).mean() or 0.0), 2),
-        "vision_control_ratio_avg": round(float(df.get("vision_control_ratio", pd.Series(dtype=float)).mean() or 0.0), 3),
+        "vision_control_ratio_avg": round(
+            float(df.get("vision_control_ratio", pd.Series(dtype=float)).mean() or 0.0), 3
+        ),
         "damage_per_gold_avg": round(float(df.get("damage_per_gold", pd.Series(dtype=float)).mean() or 0.0), 3),
         "plate_control_pct_avg": round(float(df.get("plate_control_pct", pd.Series(dtype=float)).mean() or 0.0), 3),
-        "time_to_first_tower_min_avg": round(float(df.get("time_to_first_tower_min", pd.Series(dtype=float)).mean() or 0.0), 2),
+        "time_to_first_tower_min_avg": round(
+            float(df.get("time_to_first_tower_min", pd.Series(dtype=float)).mean() or 0.0), 2
+        ),
         "deaths_before_15_avg": round(float(df.get("deaths_before_15", pd.Series(dtype=float)).mean() or 0.0), 2),
     }
 
@@ -756,7 +919,7 @@ def _generative_ai_breakdown(
 
     predictions = [
         f"Projected next-5-games win expectation: {projected_next5:.1%} (range {projected_range[0]:.1%}–{projected_range[1]:.1%}), using recent model probabilities plus trend adjustment.",
-        f"If deaths_before_15 improves by 1 and gold_diff_10_to_15 improves by 150 on average, expected range shifts upward by roughly 3–6 percentage points.",
+        "If deaths_before_15 improves by 1 and gold_diff_10_to_15 improves by 150 on average, expected range shifts upward by roughly 3–6 percentage points.",
         f"If throw_rate remains above {win_state.get('throw_rate', 0.0):.1%}, downside risk persists even when early outlook is positive.",
     ]
 
@@ -765,10 +928,21 @@ def _generative_ai_breakdown(
         f"hidden tempo, efficiency, and risk signals suggest the highest leverage path is tightening pre-15 deaths while preserving post-10 gold conversion."
     )
 
-    early_pressure = int(round(_percentile_rank(df.get("gold_diff_10", pd.Series(dtype=float)), float(df.get("gold_diff_10", pd.Series(dtype=float)).mean() or 0.0), True) * 100))
+    early_pressure = int(
+        round(
+            _percentile_rank(
+                df.get("gold_diff_10", pd.Series(dtype=float)),
+                float(df.get("gold_diff_10", pd.Series(dtype=float)).mean() or 0.0),
+                True,
+            )
+            * 100
+        )
+    )
     lead_stability = int(round((1.0 - float(win_state.get("throw_rate", 0.0))) * 100))
     snowball_eff = int(round(float(win_state.get("snowball_strength", 0.0)) * 100))
-    consistency = int(round((1.0 - _clamp(float(df.get("deaths", pd.Series(dtype=float)).std() or 0.0) / 8.0, 0.0, 1.0)) * 100))
+    consistency = int(
+        round((1.0 - _clamp(float(df.get("deaths", pd.Series(dtype=float)).std() or 0.0) / 8.0, 0.0, 1.0)) * 100)
+    )
 
     aggressive_profile = float(df.get("aggression_index", pd.Series(dtype=float)).mean() or 0.0) >= 3.0
     ahead_10 = float(timeline_snapshot.get("ahead_at_10_rate", 0.0))
@@ -779,8 +953,8 @@ def _generative_ai_breakdown(
     late_death_rate = float(df.get("death_rate_after_15", pd.Series(dtype=float)).mean() or 0.0)
     current_wr = float(df["win"].mean())
 
-    projection_low = int(round((projected_range[0] * 100)))
-    projection_high = int(round((projected_range[1] * 100)))
+    projection_low = int(round(projected_range[0] * 100))
+    projection_high = int(round(projected_range[1] * 100))
     wr_low = int(round(current_wr * 100 + 5))
     wr_high = int(round(current_wr * 100 + 11))
 
@@ -794,7 +968,7 @@ def _generative_ai_breakdown(
     previous_wr = float(prev10["win"].mean()) if not prev10.empty else recent_wr
     wr_delta = recent_wr - previous_wr
     if wr_delta >= 0.08:
-        weekly_trend = f"Performance improved {wr_delta:.0%} in the latest block." 
+        weekly_trend = f"Performance improved {wr_delta:.0%} in the latest block."
     elif wr_delta <= -0.08:
         weekly_trend = f"Performance declined {abs(wr_delta):.0%} in the latest block."
     else:
@@ -813,8 +987,12 @@ def _generative_ai_breakdown(
         "Your overall profile:",
         "",
         "Strong fighter, weak closer." if lead_stability < 65 else "Stable closer with room to sharpen aggression.",
-        "You don’t struggle to get advantages." if ahead_10 >= 0.50 else "Your lane setup can create more consistent advantages.",
-        "You struggle to protect them." if throw_rate >= 0.30 else "You generally preserve leads but still leak in objective windows.",
+        "You don’t struggle to get advantages."
+        if ahead_10 >= 0.50
+        else "Your lane setup can create more consistent advantages.",
+        "You struggle to protect them."
+        if throw_rate >= 0.30
+        else "You generally preserve leads but still leak in objective windows.",
         "",
         "⚔️ Early Game Analysis",
         "Data:",
@@ -831,7 +1009,9 @@ def _generative_ai_breakdown(
         "That means:",
         "",
         "You get tempo advantage.",
-        "You don’t convert it into meaningful economic control." if gold_diff_10 < 500 else "You are starting to convert lane pressure into stronger gold control.",
+        "You don’t convert it into meaningful economic control."
+        if gold_diff_10 < 500
+        else "You are starting to convert lane pressure into stronger gold control.",
         "",
         "Prediction:",
         "If your average gold_diff_10 increases to 500+, your win rate likely jumps 8–15%.",
@@ -847,11 +1027,15 @@ def _generative_ai_breakdown(
         "",
         "Translation:",
         "",
-        "Almost half your early leads are thrown." if throw_rate >= 0.40 else "A meaningful share of early leads still slips away.",
+        "Almost half your early leads are thrown."
+        if throw_rate >= 0.40
+        else "A meaningful share of early leads still slips away.",
         "Your biggest leak is:",
         "",
         "Death timing around objectives",
-        "Overaggression after getting ahead" if throw_rate >= 0.30 else "Inconsistent stabilization after taking map control",
+        "Overaggression after getting ahead"
+        if throw_rate >= 0.30
+        else "Inconsistent stabilization after taking map control",
         "",
         "Prediction:",
         "Reducing objective-window deaths alone could increase win rate by ~6–10%.",
@@ -897,7 +1081,9 @@ def _generative_ai_breakdown(
         f"Projected short-term range: {projection_low}%–{projection_high}% over the next 5 games.",
         "",
         "This suggests:",
-        "Your recent games are cleaner than historical average." if trend_bonus >= 0 else "Your recent games need cleaner conversion than your historical baseline.",
+        "Your recent games are cleaner than historical average."
+        if trend_bonus >= 0
+        else "Your recent games need cleaner conversion than your historical baseline.",
         "",
         "Prediction:",
         f"If you maintain current trend, your performance score could move into {max(60, int(recent_avg_prob * 100))}–{max(65, int(recent_avg_prob * 100) + 5)} range within ~20 games.",
@@ -1011,7 +1197,9 @@ def generate_deep_analysis_report(df: pd.DataFrame, metrics: dict[str, Any], mod
     playstyle_indices = {
         "aggression_index_avg": float(df.get("aggression_index", pd.Series(dtype=float)).mean() or 0.0),
         "farming_discipline_index_avg": float(df.get("farming_discipline_index", pd.Series(dtype=float)).mean() or 0.0),
-        "objective_discipline_index_avg": float(df.get("objective_discipline_index", pd.Series(dtype=float)).mean() or 0.0),
+        "objective_discipline_index_avg": float(
+            df.get("objective_discipline_index", pd.Series(dtype=float)).mean() or 0.0
+        ),
         "clutch_index_avg": float(df.get("clutch_index", pd.Series(dtype=float)).mean() or 0.0),
     }
 
@@ -1046,17 +1234,11 @@ def generate_deep_analysis_report(df: pd.DataFrame, metrics: dict[str, Any], mod
                 float(metrics.get("model_agreement", 1.0)),
             ),
             "win_probability_last_game": round(win_probability_last_game, 4),
-            "top_model_links": [
-                {"feature": feature, "importance": float(score)} for feature, score in top_model_links
-            ],
+            "top_model_links": [{"feature": feature, "importance": float(score)} for feature, score in top_model_links],
         },
         "pattern_links": {
-            "positive": [
-                {"feature": feature, "correlation": float(score)} for feature, score in positive_links
-            ],
-            "negative": [
-                {"feature": feature, "correlation": float(score)} for feature, score in negative_links
-            ],
+            "positive": [{"feature": feature, "correlation": float(score)} for feature, score in positive_links],
+            "negative": [{"feature": feature, "correlation": float(score)} for feature, score in negative_links],
         },
         "context_performance": [
             {

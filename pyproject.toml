@@ -1,0 +1,47 @@
+[project]
+name = "lol-stat-tracker"
+version = "0.3.0"
+description = "League of Legends match analytics and ML coaching"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.165,<1",
+    "joblib>=1.6",
+    "lightgbm>=4.7",
+    "pandas>=3.1,<4",
+    "pydantic>=2.14,<3",
+    "python-dotenv>=1.2",
+    "requests>=2.34",
+    "scikit-learn>=1.9",
+    "uvicorn>=0.55",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2",
+    "pytest>=9.2",
+    "ruff>=0.17",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = [
+    "E501",  # long strings in coaching text; the formatter handles code
+    "S101",  # asserts are fine in tests
+    "S301",  # joblib/pickle loads only models this app trained locally
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]

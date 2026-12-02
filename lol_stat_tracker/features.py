@@ -13,6 +13,38 @@ import pandas as pd
 from lol_stat_tracker.config import MANIFEST_PATH, MATCHES_CSV_PATH, RAW_DIR, TIMELINE_DIR, ensure_directories
 from lol_stat_tracker.timeline import extract_timeline_features
 
+# Summoner's Rift 5v5 queues with fixed lanes. ARAM, Arena, URF and other modes have no
+# lane opponents and very different stat profiles, so they would skew the model.
+SUPPORTED_QUEUE_IDS = {
+    400,  # Normal Draft
+    420,  # Ranked Solo/Duo
+    430,  # Normal Blind
+    440,  # Ranked Flex
+    480,  # Swiftplay
+    490,  # Quickplay
+}
+# Games shorter than this are remakes or broken games.
+MIN_GAME_DURATION_SECONDS = 5 * 60
+
+
+def _game_duration_seconds(info: dict[str, Any]) -> float:
+    duration = float(info.get("gameDuration", 0) or 0)
+    # Matches before patch 11.20 reported gameDuration in milliseconds.
+    if "gameEndTimestamp" not in info and duration > 100_000:
+        duration /= 1000.0
+    return duration
+
+
+def is_supported_match(match: dict[str, Any]) -> bool:
+    """True for completed Summoner's Rift games worth learning from (no remakes or other modes)."""
+    info = match.get("info", {})
+    if int(info.get("queueId", 0) or 0) not in SUPPORTED_QUEUE_IDS:
+        return False
+    if _game_duration_seconds(info) < MIN_GAME_DURATION_SECONDS:
+        return False
+    participants = info.get("participants", [])
+    return not any(p.get("gameEndedInEarlySurrender") for p in participants)
+
 
 def _read_match_files(raw_dir: Path = RAW_DIR) -> list[dict[str, Any]]:
     payloads: list[dict[str, Any]] = []
@@ -103,11 +135,7 @@ def _participant_lookup(
                     enemy_candidates,
                     key=lambda p: abs(
                         (
-                            int(
-                                participant_frames.get(str(int(p.get("participantId", 0))), {}).get(
-                                    "minionsKilled", 0
-                                )
-                            )
+                            int(participant_frames.get(str(int(p.get("participantId", 0))), {}).get("minionsKilled", 0))
                             + int(
                                 participant_frames.get(str(int(p.get("participantId", 0))), {}).get(
                                     "jungleMinionsKilled", 0
@@ -129,8 +157,8 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
     participants = info.get("participants", [])
     match_id = metadata.get("matchId", "")
     timeline_payload = _read_timeline(match_id)
-    target, participant_id, opponent_participant_id, diff_reference, opponent_quality, opponent_found = _participant_lookup(
-        participants, target_puuid, timeline_payload=timeline_payload
+    target, participant_id, opponent_participant_id, diff_reference, opponent_quality, opponent_found = (
+        _participant_lookup(participants, target_puuid, timeline_payload=timeline_payload)
     )
     if not target:
         return None
@@ -150,7 +178,7 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
     kills = int(target.get("kills", 0))
     deaths = int(target.get("deaths", 0))
     assists = int(target.get("assists", 0))
-    duration_seconds = float(info.get("gameDuration", 0))
+    duration_seconds = _game_duration_seconds(info)
     duration_min = _safe_div(duration_seconds, 60.0)
 
     total_minions = int(target.get("totalMinionsKilled", 0)) + int(target.get("neutralMinionsKilled", 0))
@@ -172,21 +200,6 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
     triple_kills = int(target.get("tripleKills", 0))
     quadra_kills = int(target.get("quadraKills", 0))
 
-    if not opponent_found:
-        enemy_team = [p for p in participants if int(p.get("teamId", 0)) != int(team_id)]
-        opp_gold = sum(int(p.get("goldEarned", 0)) for p in enemy_team) / max(1, len(enemy_team))
-        opp_damage = sum(int(p.get("totalDamageDealtToChampions", 0)) for p in enemy_team) / max(1, len(enemy_team))
-        opp_cs = sum(int(p.get("totalMinionsKilled", 0)) + int(p.get("neutralMinionsKilled", 0)) for p in enemy_team) / max(
-            1, len(enemy_team)
-        )
-        opp_kills = sum(int(p.get("kills", 0)) for p in enemy_team) / max(1, len(enemy_team))
-        damage = int(target.get("totalDamageDealtToChampions", 0))
-        gold = int(target.get("goldEarned", 0))
-        total_minions = int(target.get("totalMinionsKilled", 0)) + int(target.get("neutralMinionsKilled", 0))
-        kills = int(target.get("kills", 0))
-        # Fallback lane-relative features vs enemy team average when opponent is ambiguous.
-        team_damage = team_damage if team_damage else 1
-        team_gold = team_gold if team_gold else 1
     timeline_features = extract_timeline_features(
         timeline=timeline_payload,
         participant_id=participant_id,
@@ -198,8 +211,12 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
         opponent_found=opponent_found,
     )
 
-    aggression_index = _safe_div(kills + assists, max(1, deaths)) + 0.3 * solo_kills + 2.0 * _safe_div(damage, team_damage)
-    farming_discipline_index = (_safe_div(total_minions, duration_min) + lane_minions_first_10 / 10.0 + _safe_div(gold, duration_min)) / 3.0
+    aggression_index = (
+        _safe_div(kills + assists, max(1, deaths)) + 0.3 * solo_kills + 2.0 * _safe_div(damage, team_damage)
+    )
+    farming_discipline_index = (
+        _safe_div(total_minions, duration_min) + lane_minions_first_10 / 10.0 + _safe_div(gold, duration_min)
+    ) / 3.0
     objective_discipline_index = (
         _safe_div(dragon_kills, team_dragons)
         + _safe_div(baron_kills, team_barons)
@@ -258,11 +275,15 @@ def build_dataset() -> str:
         raise ValueError("No raw matches found. Run ingest first.")
 
     target_puuid = _resolve_target_puuid(matches)
-    rows = [row for row in (_extract_row(m, target_puuid) for m in matches) if row]
+    supported = [m for m in matches if is_supported_match(m)]
+    if not supported:
+        raise ValueError(
+            "No Summoner's Rift games found. ARAM, Arena, other modes and remakes are skipped; sync more games."
+        )
+    rows = [row for row in (_extract_row(m, target_puuid) for m in supported) if row]
     if not rows:
         raise ValueError("No rows extracted for target puuid. Check TRACKER_PUUID.")
 
     df = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
     MATCHES_CSV_PATH.write_text(df.to_csv(index=False), encoding="utf-8")
     return str(MATCHES_CSV_PATH)
-
