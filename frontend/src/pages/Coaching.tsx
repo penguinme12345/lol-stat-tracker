@@ -27,6 +27,7 @@ export function Coaching() {
     );
   }
 
+  const nextUp = coaching.next_up ?? [];
   return (
     <div className="space-y-5">
       <Card>
@@ -49,6 +50,13 @@ export function Coaching() {
           <FormCard form={coaching.form} />
         </div>
       </div>
+
+      {(nextUp.length > 0 || coaching.deaths) && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {nextUp.length > 0 && <NextUpCard items={nextUp} />}
+          {coaching.deaths && <DeathsCard deaths={coaching.deaths} />}
+        </div>
+      )}
 
       {(coaching.strengths.length > 0 || coaching.weaknesses.length > 0) && (
         <div className="grid gap-5 md:grid-cols-2">
@@ -98,6 +106,79 @@ function FocusCard({ focus }: { focus: CoachingData["focus"] }) {
         </div>
         <FocusChart series={p.series} goal={focus.goal} label={focus.label} fmt={focus.fmt} />
       </div>
+    </Card>
+  );
+}
+
+function NextUpCard({ items }: { items: NonNullable<CoachingData["next_up"]> }) {
+  return (
+    <Card title="After that, work on">
+      <ol className="space-y-4">
+        {items.map((n, i) => (
+          <li key={n.stat} className="flex gap-3">
+            <span className="tabular flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-surface-2 text-xs font-semibold text-muted">
+              {i + 2}
+            </span>
+            <div className="min-w-0 text-sm">
+              <p className="font-medium text-text">{n.headline}</p>
+              <p className="mt-1 text-muted">{n.why}</p>
+              <p className="mt-1">
+                <span className="font-medium text-gold-soft">How: </span>
+                {n.tip}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+function DeathsCard({ deaths }: { deaths: NonNullable<CoachingData["deaths"]> }) {
+  const shown = deaths.patterns.filter((p) => p.you > 0 || (p.typical ?? 0) > 0);
+  const max = Math.max(0.5, ...shown.map((p) => Math.max(p.you, p.typical ?? 0)));
+  const reference = deaths.compare === "rank" ? "typical at your rank" : deaths.compare === "wins" ? "your wins" : null;
+  return (
+    <Card title="How your deaths happen">
+      <p className="mb-4 text-sm text-muted">
+        {deaths.deaths_per_game.toFixed(1)} deaths a game over your last {deaths.games} games. One death can fit more
+        than one kind.
+      </p>
+      {shown.length ? (
+        <ul className="space-y-3">
+          {shown.map((p) => (
+            <li key={p.stat} title={p.text}>
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className={cx(p.stands_out ? "font-medium text-text" : "text-muted")}>{p.title}</span>
+                <span className="tabular shrink-0 text-muted">
+                  <span className={cx("font-semibold", p.stands_out ? "text-text" : "")}>{p.you.toFixed(1)}</span>
+                  {p.typical != null && <> vs {p.typical.toFixed(1)}</>}
+                </span>
+              </div>
+              <div className="relative mt-1.5 h-2 rounded-full bg-surface-2" aria-hidden>
+                <div
+                  className={cx("h-2 rounded-full", p.stands_out ? "bg-loss" : "bg-muted/50")}
+                  style={{ width: `${(p.you / max) * 100}%` }}
+                />
+                {p.typical != null && (
+                  <div
+                    className="absolute -top-1 h-4 w-0.5 rounded-full bg-text"
+                    style={{ left: `calc(${(p.typical / max) * 100}% - 1px)` }}
+                  />
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted">Your recent deaths don't fit any of these patterns.</p>
+      )}
+      {reference && (
+        <p className="mt-4 flex items-center gap-2 text-xs text-muted">
+          <span className="inline-block h-2 w-4 rounded-full bg-loss" aria-hidden /> you, per game
+          <span className="ml-2 inline-block h-3 w-0.5 rounded-full bg-text" aria-hidden /> {reference}
+        </p>
+      )}
     </Card>
   );
 }

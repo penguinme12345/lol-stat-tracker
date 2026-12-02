@@ -28,7 +28,8 @@ from lol_stat_tracker.train import CATEGORICAL_COLS, FEATURE_COLS
 
 MODEL_NAME = "population_win"
 BENCHMARK_NAME = "population_benchmarks"
-# Bump when POPULATION_FEATURES or the benchmark format changes.
+# Bump when POPULATION_FEATURES or the benchmark format changes incompatibly. ("means" was added later; older
+# benchmarks without it still load, and death patterns then compare with the player's own wins.)
 POPULATION_VERSION = 1
 
 ROLES = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
@@ -54,6 +55,17 @@ BENCHMARK_STATS: dict[str, int] = {
     "dragon_participation_rate": 1,
     "turret_participation_rate": 1,
 }
+# How a player dies (see timeline.death_patterns). Most games have none of each, so these are compared as averages
+# per game instead of percentiles. "deaths" is here for the share of deaths each pattern explains.
+DEATH_PATTERN_STATS = (
+    "deaths",
+    "deaths_caught_alone",
+    "deaths_solo_lost",
+    "deaths_enemy_side",
+    "deaths_before_enemy_objective",
+    "deaths_while_ahead",
+    "shutdowns_given",
+)
 QUANTILES = np.linspace(0, 1, 101)
 
 
@@ -179,7 +191,13 @@ def build_benchmarks(frame: pd.DataFrame) -> dict[str, Any]:
                 values = pd.to_numeric(rows[stat], errors="coerce").dropna().to_numpy()
                 if len(values) >= MIN_BENCHMARK_ROWS:
                     stats[stat] = [float(q) for q in np.quantile(values, QUANTILES)]
-            out["buckets"][f"{role}:{tier}"] = {"rows": int(len(rows)), "quantiles": stats}
+            means = {}
+            for stat in DEATH_PATTERN_STATS:
+                if stat in rows.columns:
+                    values = pd.to_numeric(rows[stat], errors="coerce").dropna()
+                    if len(values) >= MIN_BENCHMARK_ROWS:
+                        means[stat] = float(values.mean())
+            out["buckets"][f"{role}:{tier}"] = {"rows": int(len(rows)), "quantiles": stats, "means": means}
     return out
 
 
@@ -243,4 +261,6 @@ def compare_player(
         "population_games": bucket["rows"],
         "your_games": int(len(games)),
         "stats": rows,
+        # Typical deaths of each kind per game at this rank, for "how your deaths happen".
+        "death_means": dict(bucket.get("means") or {}),
     }

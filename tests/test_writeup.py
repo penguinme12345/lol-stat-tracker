@@ -163,3 +163,27 @@ def test_other_models_skip_the_fallback() -> None:
     messages = FakeMessages("Fine.")
     writeup.Writer(fake_client(messages), "claude-haiku-5-5").write({"summary": "x"})
     assert "fallbacks" not in messages.calls[0]
+
+
+def test_facts_carry_next_habits_and_how_deaths_happen() -> None:
+    report = {
+        "coaching": {
+            "summary": "s",
+            "form": {"text": "6 wins in your last 10 games."},
+            "focus": {"headline": "Stop getting caught alone: 0.9 a game or fewer", "why": "w", "tip": "t"},
+            "next_up": [{"headline": "Get your vision score per minute up to 0.9", "why": "You average 0.7."}],
+            "deaths": {
+                "patterns": [
+                    {"text": "1.4 deaths caught alone per game (25% of your deaths).", "stands_out": True},
+                    {"text": "0.1 lost 1v1s per game (2% of your deaths).", "stands_out": False},
+                ]
+            },
+        }
+    }
+    given = writeup.facts(report, 20)
+    assert given["also_work_on"] == [{"goal": "Get your vision score per minute up to 0.9", "why": "You average 0.7."}]
+    assert given["how_you_die"] == ["1.4 deaths caught alone per game (25% of your deaths)."]
+    assert (
+        writeup.unsupported_numbers("You get caught alone 1.4 times a game, a quarter (25%) of your deaths.", given)
+        == []
+    )

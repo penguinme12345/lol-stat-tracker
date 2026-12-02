@@ -88,6 +88,100 @@ def _event_timestamps(
     return death_times, dragon_times, baron_times, team_tower_times
 
 
+# Summoner's Rift is about 14,800 units on a side; blue's base is at (0, 0) and red's at the opposite corner.
+MAP_SIZE = 14_800
+# How far past the river (along the diagonal) a death must be to count as in the enemy's half.
+ENEMY_SIDE_MARGIN = 1_500
+# Kills or deaths of teammates within this window count as "your team was in the fight".
+FIGHT_WINDOW_MS = 10_000
+# A death this long before an objective the enemy took counts as costing it.
+OBJECTIVE_WINDOW_MS = 90_000
+# Team gold lead that counts as "ahead" for a throw.
+AHEAD_GOLD = 1_500
+# A bounty this big on you when you die is a shutdown handed to the enemy.
+SHUTDOWN_GOLD = 300
+OBJECTIVES = {"DRAGON", "RIFTHERALD", "BARON_NASHOR", "HORDE", "ATAKHAN"}
+
+DEATH_PATTERN_DEFAULTS: dict[str, int] = {
+    "deaths_caught_alone": 0,
+    "deaths_solo_lost": 0,
+    "deaths_enemy_side": 0,
+    "deaths_before_enemy_objective": 0,
+    "deaths_while_ahead": 0,
+    "shutdowns_given": 0,
+}
+
+
+def _team_gold(frame: dict[str, Any] | None, team_id: int) -> float:
+    if not frame:
+        return 0.0
+    ids = range(1, 6) if int(team_id) == 100 else range(6, 11)
+    pfs = frame.get("participantFrames", {})
+    return float(sum(float((pfs.get(str(i)) or pfs.get(i) or {}).get("totalGold", 0)) for i in ids))
+
+
+def death_patterns(timeline: dict[str, Any] | None, participant_id: int, team_id: int) -> dict[str, int]:
+    """Counts of how this player died, per pattern. One death can fit more than one pattern.
+
+    - caught_alone: two or more enemies took part and no teammate fought within 10 seconds.
+    - solo_lost: one enemy, no help on either side.
+    - enemy_side: died past the river in the enemy's half with no teammate in the fight.
+    - before_enemy_objective: died in the 90 seconds before the enemy took a dragon, herald, grubs or baron.
+    - while_ahead: died after 15 minutes while your team led by 1,500+ gold.
+    - shutdowns_given: died with a bounty of 300+ gold on you.
+    """
+    out = dict(DEATH_PATTERN_DEFAULTS)
+    frames = (timeline or {}).get("info", {}).get("frames", [])
+    if not frames:
+        return out
+    allies = set(range(1, 6) if int(team_id) == 100 else range(6, 11)) - {participant_id}
+    kills: list[dict[str, Any]] = []
+    enemy_objectives: list[int] = []
+    for frame in frames:
+        for event in frame.get("events", []):
+            if event.get("type") == "CHAMPION_KILL":
+                kills.append(event)
+            elif event.get("type") == "ELITE_MONSTER_KILL":
+                monster = str(event.get("monsterType", "")).upper()
+                if monster in OBJECTIVES and int(event.get("killerTeamId", 0) or 0) not in (0, int(team_id)):
+                    enemy_objectives.append(int(event.get("timestamp", 0)))
+
+    for death in kills:
+        if int(death.get("victimId", 0)) != participant_id:
+            continue
+        ts = int(death.get("timestamp", 0))
+        enemies = {int(death.get("killerId", 0))} | {int(a) for a in death.get("assistingParticipantIds", []) or []}
+        enemies.discard(0)
+        team_fought = False
+        for other in kills:
+            if other is death or abs(int(other.get("timestamp", 0)) - ts) > FIGHT_WINDOW_MS:
+                continue
+            involved = {int(other.get("killerId", 0)), int(other.get("victimId", 0))}
+            involved |= {int(a) for a in other.get("assistingParticipantIds", []) or []}
+            if involved & allies:
+                team_fought = True
+                break
+        if len(enemies) >= 2 and not team_fought:
+            out["deaths_caught_alone"] += 1
+        if len(enemies) == 1 and not team_fought:
+            out["deaths_solo_lost"] += 1
+        pos = death.get("position") or {}
+        if pos and not team_fought:
+            along = float(pos.get("x", 0)) + float(pos.get("y", 0)) - MAP_SIZE
+            if (along if int(team_id) == 100 else -along) > ENEMY_SIDE_MARGIN:
+                out["deaths_enemy_side"] += 1
+        if any(0 <= t - ts <= OBJECTIVE_WINDOW_MS for t in enemy_objectives):
+            out["deaths_before_enemy_objective"] += 1
+        if ts >= 15 * 60_000:
+            before = _frame_at_minute(frames, ts // 60_000)
+            enemy_team = 200 if int(team_id) == 100 else 100
+            if _team_gold(before, team_id) - _team_gold(before, enemy_team) >= AHEAD_GOLD:
+                out["deaths_while_ahead"] += 1
+        if int(death.get("shutdownBounty", 0) or 0) >= SHUTDOWN_GOLD:
+            out["shutdowns_given"] += 1
+    return out
+
+
 def extract_timeline_features(
     timeline: dict[str, Any] | None,
     participant_id: int,
@@ -145,6 +239,8 @@ def extract_timeline_features(
         "late_game_deaths_post20": 0,
         "death_rate_after_15": 0.0,
         "time_to_first_tower_min": duration_min,
+        # Unknown without a timeline (not zero), so these games don't drag the death-pattern averages down.
+        **dict.fromkeys(DEATH_PATTERN_DEFAULTS),
         "timeline_warning": "timeline_missing",
     }
     if not timeline:
@@ -292,6 +388,7 @@ def extract_timeline_features(
             "late_game_deaths_post20": late_deaths,
             "death_rate_after_15": _safe_div(deaths_after_15, post_15_minutes),
             "time_to_first_tower_min": time_to_first_tower_min,
+            **death_patterns(timeline, participant_id, target_team_id),
             "timeline_warning": "ok",
         }
     )

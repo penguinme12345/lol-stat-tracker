@@ -35,7 +35,9 @@ Rules:
 - If "confidence" is "low", say the numbers are still settling.
 - Write to the player as "you". Friendly and direct, no hype. 90 to 150 words, two short paragraphs, plain text with \
 no headings, lists or markdown.
-- Lead with the one focus goal and why it matters, then what's going well, then recent form."""
+- Lead with the one focus goal and why it matters, then what's going well, then recent form. If "also_work_on" \
+is there, name its first item in one sentence. If "how_you_die" is there, use it to say how the deaths happen \
+instead of just "die less"."""
 
 
 class WriteupUnavailable(Exception):
@@ -60,6 +62,10 @@ def facts(report: dict[str, Any], games_analyzed: int) -> dict[str, Any] | None:
         "weaknesses": [w["text"] for w in coaching.get("weaknesses", [])],
         "what_ifs": [w["text"] for w in coaching.get("what_ifs", [])],
         "personal_adjustment": (coaching.get("personal_adjustment") or {}).get("text"),
+        "also_work_on": [{"goal": n["headline"], "why": n["why"]} for n in coaching.get("next_up") or []],
+        "how_you_die": [
+            p["text"] for p in ((coaching.get("deaths") or {}).get("patterns") or []) if p.get("stands_out")
+        ],
     }
     if focus:
         progress = focus.get("progress") or {}

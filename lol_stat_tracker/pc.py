@@ -91,6 +91,10 @@ def train(args: argparse.Namespace) -> int:
 
     db = _database(args.db)
     with db.session() as session:
+        restaged = web_population.mark_stale(session)
+    if restaged:
+        print(f"Re-reading {restaged} games with the newest stats.")
+    with db.session() as session:
         web_population.extract_pending(session, limit=100_000)
     with db.session() as session:
         row = ml_jobs.train_win_probability(session, args.max_games)

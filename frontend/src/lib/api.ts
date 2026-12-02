@@ -125,6 +125,9 @@ export interface Coaching {
       trend: "improving" | "slipping" | "steady" | null;
     };
   } | null;
+  // Absent on reports saved before these were added, until the player's next update.
+  next_up?: NextHabit[];
+  deaths?: DeathBreakdown | null;
   strengths: { stat: string; better_than_pct: number; text: string }[];
   weaknesses: { stat: string; better_than_pct: number; text: string }[];
   form: { last: number[]; wins: number; games: number; streak: number; streak_kind: "win" | "loss"; text: string };
@@ -140,6 +143,37 @@ export interface Coaching {
   } | null;
   evidence: Partial<ModelEvidence> & { reliability: ModelEvidence["reliability"]; reasons: string[] };
   model_source: "population" | "personal" | null;
+}
+
+export interface NextHabit {
+  stat: string;
+  label: string;
+  you: number;
+  target: number;
+  compare: "rank" | "wins";
+  headline: string;
+  why: string;
+  tip: string;
+  fmt: StatFormat;
+}
+
+export interface DeathPattern {
+  stat: string;
+  title: string;
+  you: number;
+  typical: number | null;
+  compare: "rank" | "wins" | null;
+  share: number;
+  stands_out: boolean;
+  text: string;
+}
+
+export interface DeathBreakdown {
+  games: number;
+  deaths_per_game: number;
+  compare: "rank" | "wins" | null;
+  patterns: DeathPattern[];
+  top: string | null;
 }
 
 export interface ExplanationFactor {

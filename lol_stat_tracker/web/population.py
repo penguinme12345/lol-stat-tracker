@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from lol_stat_tracker.features import _extract_row, is_supported_match
@@ -48,6 +48,18 @@ def extract_participants(session: Session, match: Match) -> int:
         )
         written += 1
     return written
+
+
+def mark_stale(session: Session) -> int:
+    """Queue games whose stored rows came from an older feature extraction to be extracted again."""
+    stale = select(ParticipantGame.match_id).where(ParticipantGame.feature_version != FEATURE_VERSION).distinct()
+    result = session.execute(
+        update(Match)
+        .where(Match.participants_extracted.is_(True), Match.match_id.in_(stale))
+        .values(participants_extracted=False)
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
 
 
 def extract_pending(session: Session, limit: int = 50) -> int:

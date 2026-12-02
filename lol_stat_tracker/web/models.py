@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from lol_stat_tracker.web.db import Base
 
 # Bump when feature extraction changes so stored rows can be recomputed from the cached payloads.
-FEATURE_VERSION = 1
+FEATURE_VERSION = 2
 
 
 def utcnow() -> datetime:
