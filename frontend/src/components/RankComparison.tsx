@@ -41,17 +41,17 @@ export function RankComparison({ data }: { data: PopulationComparison }) {
               </span>
               <div className="col-span-2 flex items-center gap-2 sm:col-span-1">
                 <div
-                  className="relative h-2 flex-1 rounded-full bg-surface-2"
+                  className="relative h-1.5 flex-1 bg-surface-2"
                   role="img"
                   aria-label={`Better than ${Math.round(s.better_than_pct)}% of games`}
                 >
-                  <div className="absolute inset-y-0 left-1/2 w-px bg-border" />
+                  <div className="absolute -inset-y-1 left-1/2 w-px bg-muted/60" />
                   <div
-                    className={cx("absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface", good ? "bg-win" : "bg-loss")}
+                    className={cx("absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2", good ? "bg-win" : "bg-loss")}
                     style={{ left: `${Math.min(98, Math.max(2, s.better_than_pct))}%` }}
                   />
                 </div>
-                <span className={cx("tabular w-12 text-right text-xs", good ? "text-win" : "text-loss")}>
+                <span className={cx("tabular w-12 text-right font-mono text-[11px]", good ? "text-win" : "text-loss")}>
                   {ordinal(s.better_than_pct)}
                 </span>
               </div>
@@ -65,7 +65,7 @@ export function RankComparison({ data }: { data: PopulationComparison }) {
       </p>
       {model && model.drivers.length > 0 && (
         <div className="mt-5 border-t border-border pt-4">
-          <h3 className="text-sm font-medium">What decides games for {ROLE_PLURAL[data.role] ?? data.role}</h3>
+          <h3 className="font-mono text-xs lowercase text-muted">What decides games for {ROLE_PLURAL[data.role] ?? data.role}</h3>
           <p className="mt-1 text-xs text-muted">
             From a model trained on {model.games.toLocaleString()} games
             {model.auc?.value != null && `, which picks the winner ${Math.round(model.auc.value * 100)}% of the time when shown a win and a loss`}
@@ -73,8 +73,8 @@ export function RankComparison({ data }: { data: PopulationComparison }) {
           </p>
           <ol className="mt-2 flex flex-wrap gap-2">
             {model.drivers.slice(0, 6).map((d, i) => (
-              <li key={d.feature} className="rounded-full border border-border px-2.5 py-1 text-xs">
-                {i + 1}. {featureLabel(d.feature)}
+              <li key={d.feature} className="rounded-sm border border-border-strong px-2 py-1 text-xs">
+                <span className="font-mono text-faint">{String(i + 1).padStart(2, "0")}</span> {featureLabel(d.feature)}
               </li>
             ))}
           </ol>

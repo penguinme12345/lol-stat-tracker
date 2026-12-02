@@ -6,6 +6,7 @@ import { ApiError, api } from "./api";
 export const useReport = (puuid: string) =>
   useQuery({
     queryKey: ["p", puuid, "report"],
+    enabled: !!puuid,
     queryFn: async () => {
       try {
         return await api.report(puuid);

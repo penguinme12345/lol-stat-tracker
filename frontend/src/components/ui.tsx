@@ -1,17 +1,22 @@
 import { AlertTriangle } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { championIcon, itemIcon, useDDragonVersion } from "../lib/ddragon";
+import { championIcon, championSplash, itemIcon, useDDragonVersion } from "../lib/ddragon";
 
 export function cx(...classes: (string | false | null | undefined)[]) {
   return classes.filter(Boolean).join(" ");
 }
 
+/** Small monospace label used for card titles, stat labels and column headers. */
+export function Label({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx("font-mono text-[11px] lowercase tracking-wide text-muted", className)}>{children}</div>;
+}
+
 export function Card({ title, action, children, className }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cx("rounded-xl border border-border bg-surface p-4 sm:p-5", className)}>
+    <section className={cx("rounded-sm border border-border bg-surface p-4 sm:p-5", className)}>
       {(title || action) && (
-        <header className="mb-4 flex items-center justify-between gap-3">
-          {title && <h2 className="text-base font-semibold">{title}</h2>}
+        <header className="mb-4 flex items-center justify-between gap-3 border-b border-border pb-3">
+          {title && <h2 className="card-label font-mono text-xs lowercase tracking-wide text-muted">{title}</h2>}
           {action}
         </header>
       )}
@@ -20,21 +25,30 @@ export function Card({ title, action, children, className }: { title?: ReactNode
   );
 }
 
+/** A row of key numbers, ruled like a ledger rather than boxed. */
+export function StatStrip({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-sm border border-border bg-border md:grid-cols-4 [&>*]:bg-bg">
+      {children}
+    </div>
+  );
+}
+
 export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "win" | "loss" | "gold" }) {
   return (
-    <div className="rounded-lg border border-border bg-surface-2 p-3">
-      <div className="text-xs text-muted">{label}</div>
+    <div className="px-3 py-3 sm:px-4 sm:py-4">
+      <Label>{label}</Label>
       <div
         className={cx(
-          "tabular mt-1 text-2xl font-bold",
+          "tabular mt-1.5 text-[28px] leading-none font-medium tracking-tight",
           tone === "win" && "text-win",
           tone === "loss" && "text-loss",
-          tone === "gold" && "text-gold-soft",
+          tone === "gold" && "text-accent",
         )}
       >
         {value}
       </div>
-      {hint && <div className="mt-0.5 text-xs text-muted">{hint}</div>}
+      {hint && <div className="mt-1.5 text-xs text-muted">{hint}</div>}
     </div>
   );
 }
@@ -44,11 +58,11 @@ export function Badge({ children, tone = "neutral", title }: { children: ReactNo
     <span
       title={title}
       className={cx(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium",
-        tone === "neutral" && "border-border text-muted",
-        tone === "win" && "border-win/40 bg-win/10 text-win",
-        tone === "loss" && "border-loss/40 bg-loss/10 text-loss",
-        tone === "gold" && "border-gold/40 bg-gold/10 text-gold-soft",
+        "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[11px] lowercase",
+        tone === "neutral" && "border-border-strong text-muted",
+        tone === "win" && "border-win/35 text-win",
+        tone === "loss" && "border-loss/35 text-loss",
+        tone === "gold" && "border-accent/40 text-accent",
       )}
     >
       {children}
@@ -57,12 +71,12 @@ export function Badge({ children, tone = "neutral", title }: { children: ReactNo
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cx("animate-pulse rounded-md bg-surface-2", className)} />;
+  return <div className={cx("animate-pulse rounded-sm bg-surface-2", className)} />;
 }
 
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-border p-8 text-center">
+    <div className="rounded-sm border border-dashed border-border-strong p-8 text-center">
       <div className="font-medium">{title}</div>
       {children && <div className="mt-1 text-sm text-muted">{children}</div>}
     </div>
@@ -72,7 +86,7 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 export function ErrorState({ error }: { error: unknown }) {
   const message = error instanceof Error ? error.message : "Something went wrong.";
   return (
-    <div role="alert" className="flex items-start gap-2 rounded-xl border border-loss/40 bg-loss/10 p-4 text-sm text-loss">
+    <div role="alert" className="flex items-start gap-2 rounded-sm border border-loss/40 p-4 text-sm text-loss">
       <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
       <span>{message}</span>
     </div>
@@ -86,7 +100,7 @@ export function ChampionIcon({ champion, size = 40, className }: { champion: str
     return (
       <div
         style={{ width: size, height: size }}
-        className={cx("grid shrink-0 place-items-center rounded-md bg-surface-2 text-xs font-bold text-muted", className)}
+        className={cx("grid shrink-0 place-items-center rounded-sm bg-surface-2 font-mono text-xs text-muted", className)}
         aria-label={champion}
       >
         {champion?.slice(0, 2) ?? "?"}
@@ -101,23 +115,23 @@ export function ChampionIcon({ champion, size = 40, className }: { champion: str
       height={size}
       loading="lazy"
       onError={() => setFailed(true)}
-      className={cx("shrink-0 rounded-md", className)}
+      className={cx("shrink-0 rounded-sm", className)}
     />
   );
 }
 
 export function ItemIcon({ itemId, size = 24 }: { itemId: number; size?: number }) {
   const version = useDDragonVersion();
-  if (!itemId) return <div style={{ width: size, height: size }} className="rounded bg-surface-2" />;
-  return <img src={itemIcon(version, itemId)} alt={`Item ${itemId}`} width={size} height={size} loading="lazy" className="rounded" />;
+  if (!itemId) return <div style={{ width: size, height: size }} className="rounded-sm border border-border bg-surface-2" />;
+  return <img src={itemIcon(version, itemId)} alt={`Item ${itemId}`} width={size} height={size} loading="lazy" className="rounded-sm" />;
 }
 
 export function ResultChip({ win }: { win: boolean }) {
   return (
     <span
       className={cx(
-        "inline-grid size-6 place-items-center rounded text-xs font-bold",
-        win ? "bg-win/15 text-win" : "bg-loss/15 text-loss",
+        "inline-grid h-6 w-5 place-items-center rounded-sm font-mono text-[11px] font-medium",
+        win ? "bg-win text-bg" : "border border-loss/50 text-loss",
       )}
       aria-label={win ? "Win" : "Loss"}
     >
@@ -129,8 +143,23 @@ export function ResultChip({ win }: { win: boolean }) {
 export function ProgressBar({ value, max, className }: { value: number; max: number; className?: string }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
-    <div className={cx("h-2 overflow-hidden rounded-full bg-surface-2", className)} role="progressbar" aria-valuenow={value} aria-valuemax={max}>
-      <div className="h-full rounded-full bg-gold transition-all" style={{ width: `${pct}%` }} />
+    <div className={cx("h-1 overflow-hidden bg-border", className)} role="progressbar" aria-valuenow={value} aria-valuemax={max}>
+      <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
     </div>
+  );
+}
+
+/** Champion splash art behind a header, muted and faded so text stays readable. Hidden if the image fails. */
+export function ChampionBackdrop({ champion, className }: { champion?: string | null; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!champion || failed) return null;
+  return (
+    <img
+      src={championSplash(champion)}
+      alt=""
+      aria-hidden
+      onError={() => setFailed(true)}
+      className={cx("art-backdrop pointer-events-none absolute inset-y-0 right-0 h-full w-full object-cover object-[70%_20%] sm:w-3/4", className)}
+    />
   );
 }

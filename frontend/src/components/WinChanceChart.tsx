@@ -1,11 +1,11 @@
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { C, axisTick, gridProps, tooltipStyle } from "../lib/chartTheme";
 import type { KeyMoment } from "../lib/api";
 
-const AHEAD = "#3fb68b";
-const BEHIND = "#e5534b";
-const GRID = "#263042";
-const AXIS = "#8a94a8";
-const SURFACE = "#121722";
+const AHEAD = C.win;
+const BEHIND = C.loss;
+const AXIS = C.faint;
+const SURFACE = C.surface;
 
 export function pct(p: number) {
   return `${Math.round(p * 100)}%`;
@@ -44,40 +44,40 @@ export function WinChanceChart({
         <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="fill-winchance" x1="0" y1="0" x2="0" y2="1">
-              <stop offset={0} stopColor={AHEAD} stopOpacity={0.35} />
+              <stop offset={0} stopColor={AHEAD} stopOpacity={0.22} />
               <stop offset={split} stopColor={AHEAD} stopOpacity={0.04} />
               <stop offset={split} stopColor={BEHIND} stopOpacity={0.04} />
-              <stop offset={1} stopColor={BEHIND} stopOpacity={0.35} />
+              <stop offset={1} stopColor={BEHIND} stopOpacity={0.22} />
             </linearGradient>
             <linearGradient id="line-winchance" x1="0" y1="0" x2="0" y2="1">
               <stop offset={split} stopColor={AHEAD} />
               <stop offset={split} stopColor={BEHIND} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+          <CartesianGrid {...gridProps} />
           <XAxis
             dataKey="minute"
             type="number"
             domain={[0, "dataMax"]}
             tickFormatter={(m: number) => `${Math.round(m)}m`}
             stroke={AXIS}
-            tick={{ fontSize: 12 }}
+            tick={axisTick}
             tickLine={false}
           />
           <YAxis
             domain={[0, 100]}
             ticks={[0, 25, 50, 75, 100]}
             stroke={AXIS}
-            tick={{ fontSize: 12 }}
+            tick={axisTick}
             tickLine={false}
             axisLine={false}
             width={40}
             tickFormatter={(v: number) => `${v}%`}
           />
-          <ReferenceLine y={50} stroke={AXIS} />
+          <ReferenceLine y={50} stroke={C.muted} strokeOpacity={0.6} />
           <Tooltip
             cursor={{ stroke: AXIS, strokeWidth: 1 }}
-            contentStyle={{ background: "#182030", border: `1px solid ${GRID}`, borderRadius: 8, color: "#e6eaf2" }}
+            {...tooltipStyle}
             labelFormatter={(m) => `Minute ${Math.round(Number(m))}`}
             formatter={(v) => [`${Math.round(Number(v))}%`, "Win chance"]}
           />
@@ -86,7 +86,7 @@ export function WinChanceChart({
             type="monotone"
             dataKey="chance"
             stroke="url(#line-winchance)"
-            strokeWidth={2}
+            strokeWidth={1.75}
             fill="url(#fill-winchance)"
             baseValue={50}
             isAnimationActive={false}
@@ -100,7 +100,7 @@ export function WinChanceChart({
               r={5}
               fill={m.impact >= 0 ? AHEAD : BEHIND}
               stroke={SURFACE}
-              strokeWidth={2}
+              strokeWidth={1.75}
               ifOverflow="visible"
             />
           ))}

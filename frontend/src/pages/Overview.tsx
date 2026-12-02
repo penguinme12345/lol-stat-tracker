@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { MatchList } from "../components/MatchList";
-import { Badge, Card, ChampionIcon, EmptyState, ErrorState, ProgressBar, ResultChip, Skeleton, Stat } from "../components/ui";
+import { Badge, Card, ChampionIcon, EmptyState, ErrorState, Label, ProgressBar, ResultChip, Skeleton, Stat, StatStrip } from "../components/ui";
 import { isActive } from "../lib/api";
 import { num, pct } from "../lib/format";
 import { useMatches, useReport } from "../lib/queries";
@@ -29,7 +29,7 @@ export function Overview() {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <StatStrip>
         <Stat label="Games analyzed" value={basics.games} />
         <Stat
           label="Win rate"
@@ -38,13 +38,13 @@ export function Overview() {
         />
         <Stat label="Average KDA" value={num(basics.avg_kda, 2)} />
         <Stat label="CS per minute" value={num(basics.avg_cs_per_min)} />
-      </div>
+      </StatStrip>
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card title="Focus for your next game" className="lg:col-span-2">
           {coaching ? (
             <div className="space-y-4">
-              <p className="text-xl font-semibold text-gold-soft">
+              <p className="border-l-2 border-accent pl-4 text-2xl leading-snug font-medium tracking-tight">
                 {coaching.focus?.headline ?? "Nothing stands out yet. Keep playing and this fills in."}
               </p>
               {coaching.focus && <p className="text-sm text-muted">{coaching.focus.why}</p>}
@@ -62,13 +62,13 @@ export function Overview() {
                 <div>
                   <div className="mb-1 flex justify-between text-sm">
                     <span className="text-muted">Performance score (50 is typical for your rank)</span>
-                    <span className="tabular font-semibold">{coaching.performance.value}/100</span>
+                    <span className="tabular font-mono">{coaching.performance.value}/100</span>
                   </div>
                   <ProgressBar value={coaching.performance.value} max={100} />
                 </div>
               )}
-              <Link to="coaching" className="inline-block text-sm text-gold-soft hover:underline">
-                See full coaching →
+              <Link to="coaching" className="inline-block font-mono text-xs text-accent hover:underline">
+                see full coaching →
               </Link>
             </div>
           ) : (
@@ -87,13 +87,13 @@ export function Overview() {
           </div>
           {mostPlayed.length > 0 && (
             <div className="mt-5">
-              <div className="mb-2 text-xs text-muted">Most played</div>
+              <Label className="mb-2">Most played</Label>
               <ul className="space-y-2">
                 {mostPlayed.map(([champ, games]) => (
                   <li key={champ} className="flex items-center gap-2 text-sm">
                     <ChampionIcon champion={champ} size={28} />
                     <span className="flex-1">{champ}</span>
-                    <span className="tabular text-muted">{games} games</span>
+                    <span className="tabular font-mono text-xs text-muted">{games} games</span>
                   </li>
                 ))}
               </ul>
@@ -103,10 +103,10 @@ export function Overview() {
       </div>
 
       <div>
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-base font-semibold">Recent games</h2>
-          <Link to="matches" className="text-sm text-gold-soft hover:underline">
-            All matches →
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="card-label font-mono text-xs lowercase tracking-wide text-muted">Recent games</h2>
+          <Link to="matches" className="font-mono text-xs text-accent hover:underline">
+            all matches →
           </Link>
         </div>
         {recent.length ? <MatchList matches={recent} /> : <EmptyState title="No Summoner's Rift games yet" />}
@@ -118,7 +118,7 @@ export function Overview() {
 function OverviewSkeleton() {
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px md:grid-cols-4">
         {Array.from({ length: 4 }, (_, i) => (
           <Skeleton key={i} className="h-20" />
         ))}

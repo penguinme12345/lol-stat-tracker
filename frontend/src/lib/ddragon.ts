@@ -25,3 +25,13 @@ export const championIcon = (version: string, champion: string) =>
   `${DDRAGON}/cdn/${version}/img/champion/${CHAMPION_ID_FIXES[champion] ?? champion}.png`;
 
 export const itemIcon = (version: string, itemId: number) => `${DDRAGON}/cdn/${version}/img/item/${itemId}.png`;
+
+const championId = (champion: string) => CHAMPION_ID_FIXES[champion] ?? champion;
+
+/** Full splash art (wide, 1215x717). Not versioned on Data Dragon. */
+export const championSplash = (champion: string, skin = 0) =>
+  `${DDRAGON}/cdn/img/champion/splash/${championId(champion)}_${skin}.jpg`;
+
+/** Loading-screen portrait (308x560). */
+export const championLoading = (champion: string, skin = 0) =>
+  `${DDRAGON}/cdn/img/champion/loading/${championId(champion)}_${skin}.jpg`;
