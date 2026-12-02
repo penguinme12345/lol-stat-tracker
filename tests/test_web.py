@@ -211,9 +211,11 @@ def test_full_lookup_sync_and_report(env) -> None:
     report = client.get(f"/api/players/{PUUID}/report").json()
     assert report["status"] == "ready"
     assert report["games_analyzed"] == 24
-    intel = report["report"]["intelligence"]
-    assert 0 <= intel["performance_index"] <= 100
-    assert intel["focus_goal"]
+    coaching = report["report"]["coaching"]
+    assert coaching["summary"]
+    assert coaching["form"]["games"] == 10
+    assert coaching["evidence"]["games"] == 24
+    assert "intelligence" not in report["report"]  # the legacy engine is gone
 
     matches = client.get(f"/api/players/{PUUID}/matches?limit=5").json()["matches"]
     assert len(matches) == 5
@@ -387,13 +389,14 @@ def test_report_includes_model_evidence(env) -> None:
     client, app, *_ = env
     client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
     run_worker(app)
-    intel = client.get(f"/api/players/{PUUID}/report").json()["report"]["intelligence"]
+    intel = client.get(f"/api/players/{PUUID}/report").json()["report"]["coaching"]
     evidence = intel["evidence"]
     assert evidence["games"] == 24
     assert 0 < evidence["games_tested"] < 24
     assert evidence["reliability"] in {"low", "moderate", "high"}
     if evidence["reliability"] == "low":
-        assert intel["counterfactual_deltas"] == []
+        assert intel["what_ifs"] == []
+        assert intel["model_source"] is None
         assert evidence["reasons"]
 
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duration, featureLabel, fromSlug, kda, pct, roleLabel, signed, toSlug } from "../lib/format";
+import { duration, featureLabel, fromSlug, kda, pct, roleLabel, signed, statValue, toSlug } from "../lib/format";
 
 describe("format helpers", () => {
   it("round-trips Riot IDs through URL slugs, including names with dashes", () => {
@@ -32,5 +32,14 @@ describe("ranks", () => {
     ]);
     expect(rankLabel({ tier: "GOLD", division: "II", lp: 41 })).toBe("Gold II · 41 LP");
     expect(rankLabel({ tier: "MASTER", division: null, lp: 120 })).toBe("Master · 120 LP");
+  });
+});
+
+describe("statValue", () => {
+  it("formats like the coaching text", () => {
+    expect(statValue(0.634, "pct")).toBe("63%");
+    expect(statValue(2.25, "dec")).toBe("2.3");
+    expect(statValue(-120, "signed")).toBe("-120");
+    expect(statValue(null, "int")).toBe("–");
   });
 });

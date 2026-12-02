@@ -158,6 +158,6 @@ def player_comparison(session: Session, player_games: pd.DataFrame, tier: str | 
 
 
 def _plain(row: dict[str, Any]) -> dict[str, Any]:
-    from lol_stat_tracker.web.service import _jsonable
+    from lol_stat_tracker.jsonsafe import jsonable as _jsonable
 
     return _jsonable(row)

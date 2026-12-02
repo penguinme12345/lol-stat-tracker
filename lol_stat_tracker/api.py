@@ -19,7 +19,6 @@ from lol_stat_tracker.ingest import ingest_matches
 from lol_stat_tracker.insights import (
     build_last_game_report,
     build_weekly_summary,
-    intelligence_deep_report_payload,
     intelligence_report_payload,
     last_game_payload,
     weekly_summary_payload,
@@ -94,31 +93,19 @@ class ReportResponse(BaseModel):
     data: dict[str, Any]
 
 
-class IntelligenceResponse(BaseModel):
-    performance_index: int
-    confidence: str
-    early_outlook: float
-    post_game_model_score: float
-    context_bucket: str
-    context_sample_size: int
-    focus_goal: str
-    top_improvements: list[str]
-    weekly_trend: str
-    ai_feedback: str
-    overall_form: dict[str, Any]
-    primary_archetype: str
-    secondary_archetypes: list[str]
-    player_tags: list[dict[str, Any]]
-    tier_ratings: dict[str, dict[str, Any]]
-    behavioral_dimensions: dict[str, int]
-    contribution_pct: list[dict[str, Any]]
-    counterfactual_deltas: list[dict[str, Any]]
-    niche_improvements: list[str]
-    context_warning: str | None
-    model_system: dict[str, Any]
-    quests: list[dict[str, Any]]
-    quest_progress: dict[str, int]
-    momentum: dict[str, str]
+class CoachingResponse(BaseModel):
+    """Same shape as the website's coaching section (lol_stat_tracker.coaching.build)."""
+
+    summary: str
+    performance: dict[str, Any]
+    focus: dict[str, Any] | None
+    strengths: list[dict[str, Any]]
+    weaknesses: list[dict[str, Any]]
+    form: dict[str, Any]
+    what_ifs: list[dict[str, Any]]
+    personal_adjustment: dict[str, Any] | None
+    evidence: dict[str, Any]
+    model_source: str | None
 
 
 @app.get("/health")
@@ -170,14 +157,9 @@ def metrics() -> dict[str, Any]:
     return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
 
 
-@app.get("/api/intelligence/report", response_model=IntelligenceResponse)
-def intelligence_report() -> IntelligenceResponse:
-    return IntelligenceResponse(**_run(lambda: intelligence_report_payload()))
-
-
-@app.get("/api/intelligence/deep-report")
-def intelligence_deep_report() -> dict[str, Any]:
-    return _run(lambda: intelligence_deep_report_payload())
+@app.get("/api/intelligence/report", response_model=CoachingResponse)
+def intelligence_report() -> CoachingResponse:
+    return CoachingResponse(**_run(lambda: intelligence_report_payload()))
 
 
 _MATCH_ID_PATTERN = re.compile(r"^[A-Z0-9]{2,5}_\d{1,20}$")

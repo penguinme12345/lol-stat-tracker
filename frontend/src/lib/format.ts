@@ -125,3 +125,12 @@ export function ordinal(n: number) {
 }
 export const featureLabel = (f: string) =>
   FEATURE_LABELS[f] ?? f.replace(/^(num|cat)__/, "").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+
+/** Format a stat the way the coaching text does ("int", "dec", "pct", "signed"). */
+export function statValue(x: number | null | undefined, fmt: "int" | "dec" | "pct" | "signed" = "dec") {
+  if (x == null || Number.isNaN(x)) return "–";
+  if (fmt === "int") return x.toFixed(0);
+  if (fmt === "pct") return `${(x * 100).toFixed(0)}%`;
+  if (fmt === "signed") return signed(x);
+  return x.toFixed(1);
+}

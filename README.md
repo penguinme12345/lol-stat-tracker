@@ -5,7 +5,7 @@ Local-first League of Legends analytics app with:
 - Python ML pipeline (ingest, features, Random Forest training, insights)
 - FastAPI backend for desktop integration
 - Electron desktop shell UI
-- Timeline-aware contextual coaching intelligence
+- Plain-language coaching built on tested models
 
 > **Status:** being overhauled into a hosted website (see [Website](#website) below). The CLI and desktop app still work in the meantime.
 
@@ -121,23 +121,9 @@ Endpoints:
 }
 ```
 
-`/api/intelligence/report` response shape:
-
-```json
-{
-  "performance_index": 72,
-  "confidence": "High",
-  "win_probability_last_game": 0.64,
-  "focus_goal": "Keep deaths ≤ 3",
-  "top_improvements": [
-    "Keep deaths ≤ 3 (Estimated +17% win chance)",
-    "Target gold/min ≥ 420 (Estimated +9% win chance)",
-    "Target damage/min ≥ 550 (Estimated +6% win chance)"
-  ],
-  "weekly_trend": "Your performance improved 8% this week.",
-  "ai_feedback": "..."
-}
-```
+`/api/intelligence/report` returns the same coaching payload as the website (see "Coaching" under
+[How the models work](#how-the-models-work)): `summary`, `performance`, `focus`, `strengths`, `weaknesses`, `form`,
+`what_ifs`, `personal_adjustment`, `evidence` and `model_source`.
 
 ## Riot Proxy (for sharing app without exposing your Riot key)
 
@@ -244,6 +230,23 @@ seed player's last 10 Ranked Solo games, and downloads them one at a time, only 
   permutation importance as "what decides games for mid laners". It's only shown once it beats the baseline.
 
 Training starts at `POPULATION_MIN_ROWS` (3,000 player-games) and repeats after 25% growth.
+
+**Coaching** (`lol_stat_tracker/coaching.py`, `web/coaching_report.py`). Replaces the old rule engine. Every claim is
+either a direct comparison or comes from a model that passed its held-out tests:
+
+- one focus goal: the controllable habit (deaths before 15, CS, vision, kill participation and so on) with the
+  biggest gap to players at your rank, weighted by how much it decides games in your role. Without rank data it only
+  picks a habit that clearly differs between your wins and losses. The goal is a realistic step, not the whole gap,
+  and the page tracks it over your last 10 games against the 10 before;
+- strengths and weaknesses from the rank benchmarks, and a 0-100 performance score where 50 is a typical game at
+  your rank;
+- "what ifs" (your win chance if a below-typical habit matched your rank's median) and whether you win more or less
+  than players with your stats, both from the role model, only when it is trusted (beats the gold baseline and its
+  AUC's lower bound is above 0.55). Otherwise your own model is used if its verdict is `moderate` or `high`, or
+  neither is shown;
+- per game, "what decided this game": SHAP contributions from the same model (LightGBM's own TreeSHAP, or
+  coefficient times centered value for the logistic model), limited to readable stats and only where the stat agrees
+  (a factor can't "help" when it was worse than typical).
 
 Match detail uses it for the win-chance curve and for "moments that swung it": each event's effect is the model's
 estimate with and without that one event at that moment.

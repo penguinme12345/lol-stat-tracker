@@ -1,32 +1,11 @@
-import { Info } from "lucide-react";
+import { Info, TrendingDown, TrendingUp, Minus } from "lucide-react";
+import { FocusChart } from "../components/FocusChart";
 import { RankComparison } from "../components/RankComparison";
-import { Badge, Card, EmptyState, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
-import { featureLabel, num } from "../lib/format";
+import { Badge, Card, EmptyState, ErrorState, ProgressBar, ResultChip, Skeleton, cx } from "../components/ui";
+import type { Coaching as CoachingData } from "../lib/api";
+import { statValue } from "../lib/format";
 import { useReport } from "../lib/queries";
-import type { ModelEvidence } from "../lib/api";
 import { usePlayer } from "./PlayerLayout";
-
-const TIER_LABELS: Record<string, string> = {
-  early_game: "Early game",
-  mid_game: "Mid game",
-  late_game: "Late game",
-  objective_control: "Objectives",
-  fighting_impact: "Fighting",
-  consistency: "Consistency",
-};
-
-const DIMENSION_LABELS: Record<string, string> = {
-  early_pressure: "Early pressure",
-  lead_stability: "Lead stability",
-  late_game_control: "Late game control",
-  objective_fight_impact: "Objective fights",
-  combat_efficiency: "Combat efficiency",
-  consistency: "Consistency",
-  map_presence: "Map presence",
-  snowball_efficiency: "Snowballing",
-  risk_index: "Risk taking",
-  clutch_reliability: "Clutch plays",
-};
 
 export function Coaching() {
   const { player } = usePlayer();
@@ -35,151 +14,200 @@ export function Coaching() {
   if (report.isPending) return <Skeleton className="h-[600px]" />;
   if (report.isError) return <ErrorState error={report.error} />;
   if (!report.data) return <EmptyState title="No coaching yet">It appears after your first update finishes.</EmptyState>;
-  const intel = report.data.report.intelligence;
+  const coaching = report.data.report.coaching;
   const population = report.data.report.population;
-  if (!intel) {
+  if (!coaching) {
     return (
       <div className="space-y-5">
         <EmptyState title="Not enough games yet">
-          Coaching needs {report.data.report.games_needed ?? 20} Summoner's Rift games. You have {report.data.games_analyzed}.
+          Coaching starts at 5 Summoner's Rift games. You have {report.data.games_analyzed}.
         </EmptyState>
         {population && <RankComparison data={population} />}
       </div>
     );
   }
-  const lowConfidence = intel.confidence === "Low";
 
   return (
     <div className="space-y-5">
-      <EvidenceNote evidence={intel.evidence} games={report.data.games_analyzed} lowConfidence={lowConfidence} />
+      <Card>
+        <p className="text-base leading-relaxed">{coaching.summary}</p>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <FocusCard focus={coaching.focus} />
+        <div className="space-y-5">
+          <PerformanceCard performance={coaching.performance} />
+          <FormCard form={coaching.form} />
+        </div>
+      </div>
+
+      {(coaching.strengths.length > 0 || coaching.weaknesses.length > 0) && (
+        <div className="grid gap-5 md:grid-cols-2">
+          <ListCard title="What you do well" items={coaching.strengths} tone="win" empty="Nothing clearly above typical yet." />
+          <ListCard title="What's holding you back" items={coaching.weaknesses} tone="loss" empty="Nothing clearly below typical." />
+        </div>
+      )}
 
       {population && <RankComparison data={population} />}
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Card title="Focus goal" className="lg:col-span-2">
-          <p className="text-xl font-semibold text-gold-soft">{intel.focus_goal}</p>
-          <ul className="mt-4 space-y-2 text-sm">
-            {intel.top_improvements.map((t) => (
-              <li key={t} className="flex gap-2">
-                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-gold" aria-hidden />
-                <span>{t}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-4 text-sm leading-relaxed text-muted">{intel.ai_feedback}</p>
-        </Card>
-
-        <Card title="Your playstyle">
-          <div className="text-lg font-semibold">{intel.primary_archetype}</div>
-          {intel.secondary_archetypes.length > 0 && (
-            <div className="mt-1 text-sm text-muted">Also: {intel.secondary_archetypes.join(", ")}</div>
-          )}
-          <div className="mt-4 flex flex-wrap gap-2">
-            {intel.player_tags.map((t) => (
-              <Badge key={t.name} title={t.reason}>
-                {t.name}
-              </Badge>
-            ))}
-          </div>
-          <div className="mt-4 text-sm">
-            <span className="text-muted">Momentum: </span>
-            {intel.momentum.label} <span className="text-muted">({intel.momentum.reason})</span>
-          </div>
-        </Card>
-      </div>
-
-      <Card title="Ratings by phase">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {Object.entries(intel.tier_ratings).map(([key, r]) => (
-            <div key={key} className="rounded-lg border border-border bg-surface-2 p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium">{TIER_LABELS[key] ?? key}</span>
-                <Badge tone={r.percentile >= 0.6 ? "win" : r.percentile < 0.4 ? "loss" : "neutral"}>{r.tier}</Badge>
-              </div>
-              <p className="mt-2 text-xs text-muted">{r.summary}</p>
-            </div>
-          ))}
-        </div>
-      </Card>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card title="Behavior profile">
-          <ul className="space-y-3">
-            {Object.entries(intel.behavioral_dimensions).map(([key, value]) => (
-              <li key={key}>
-                <div className="mb-1 flex justify-between text-sm">
-                  <span>{DIMENSION_LABELS[key] ?? key}</span>
-                  <span className="tabular text-muted">{value}</span>
-                </div>
-                <ProgressBar value={value} max={100} />
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <Card title="What-ifs from your own games">
-          {intel.counterfactual_deltas.length ? (
-            <ul className="divide-y divide-border text-sm">
-              {intel.counterfactual_deltas.map((c) => (
-                <li key={c.feature} className="flex items-center justify-between gap-3 py-2">
-                  <span>
-                    {featureLabel(c.feature)}: {num(c.from)} → {num(c.to)}
-                  </span>
-                  <span className={cx("tabular font-semibold", c.win_rate_delta_pct >= 0 ? "text-win" : "text-loss")}>
-                    {c.win_rate_delta_pct >= 0 ? "+" : ""}
-                    {num(c.win_rate_delta_pct)} pts win rate
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted">Not enough variation in your games yet.</p>
-          )}
-          {intel.niche_improvements.length > 0 && (
-            <>
-              <div className="mt-4 mb-1 text-xs text-muted">Small habits to try</div>
-              <ul className="list-disc space-y-1 pl-5 text-sm">
-                {intel.niche_improvements.map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            </>
-          )}
-        </Card>
-      </div>
+      <ModelCard coaching={coaching} games={report.data.games_analyzed} />
     </div>
   );
 }
 
-function EvidenceNote({
-  evidence,
-  games,
-  lowConfidence,
+function FocusCard({ focus }: { focus: CoachingData["focus"] }) {
+  if (!focus) {
+    return (
+      <Card title="Focus for your next games" className="lg:col-span-2">
+        <p className="text-sm text-muted">
+          Nothing stands out yet. None of your habits is clearly below typical, and none clearly separates your wins from
+          your losses. Keep playing and this fills in.
+        </p>
+      </Card>
+    );
+  }
+  const p = focus.progress;
+  const Trend = p.trend === "improving" ? TrendingUp : p.trend === "slipping" ? TrendingDown : Minus;
+  return (
+    <Card title="Focus for your next games" className="lg:col-span-2">
+      <p className="text-xl font-semibold text-gold-soft">{focus.headline}</p>
+      <p className="mt-2 text-sm text-muted">{focus.why}</p>
+      <div className="mt-4 flex gap-2 rounded-lg border border-border bg-surface-2 p-3 text-sm">
+        <span className="font-medium text-gold-soft">How:</span>
+        <span>{focus.tip}</span>
+      </div>
+      <div className="mt-5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className="text-muted">Your progress</span>
+          {p.trend && (
+            <Badge tone={p.trend === "improving" ? "win" : p.trend === "slipping" ? "loss" : "neutral"}>
+              <Trend className="size-3.5" aria-hidden />
+              {p.trend === "improving" ? "Improving" : p.trend === "slipping" ? "Slipping" : "Steady"}: last 10 games{" "}
+              {statValue(p.recent, focus.fmt)} vs {statValue(p.previous, focus.fmt)} before
+            </Badge>
+          )}
+        </div>
+        <FocusChart series={p.series} goal={focus.goal} label={focus.label} fmt={focus.fmt} />
+      </div>
+    </Card>
+  );
+}
+
+function PerformanceCard({ performance }: { performance: CoachingData["performance"] }) {
+  return (
+    <Card title="Performance score">
+      {performance.value != null ? (
+        <>
+          <div className="tabular text-3xl font-bold">
+            {performance.value}
+            <span className="text-base font-normal text-muted">/100</span>
+          </div>
+          <ProgressBar value={performance.value} max={100} className="mt-2" />
+        </>
+      ) : null}
+      <p className="mt-2 text-sm text-muted">{performance.text}</p>
+    </Card>
+  );
+}
+
+function FormCard({ form }: { form: CoachingData["form"] }) {
+  return (
+    <Card title="Recent form">
+      <div className="flex flex-wrap gap-1.5" aria-label={`Last ${form.games} results`}>
+        {form.last.map((w, i) => (
+          <ResultChip key={i} win={w === 1} />
+        ))}
+      </div>
+      <p className="mt-3 text-sm text-muted">{form.text}</p>
+    </Card>
+  );
+}
+
+function ListCard({
+  title,
+  items,
+  tone,
+  empty,
 }: {
-  evidence: ModelEvidence | undefined;
-  games: number;
-  lowConfidence: boolean;
+  title: string;
+  items: { stat: string; text: string }[];
+  tone: "win" | "loss";
+  empty: string;
 }) {
-  const acc = evidence?.accuracy;
+  return (
+    <Card title={title}>
+      {items.length ? (
+        <ul className="space-y-2 text-sm">
+          {items.map((s) => (
+            <li key={s.stat} className="flex gap-2">
+              <span className={cx("mt-2 size-1.5 shrink-0 rounded-full", tone === "win" ? "bg-win" : "bg-loss")} aria-hidden />
+              <span>{s.text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted">{empty}</p>
+      )}
+    </Card>
+  );
+}
+
+function ModelCard({ coaching, games }: { coaching: CoachingData; games: number }) {
+  const { evidence, what_ifs: whatIfs, personal_adjustment: adjustment, model_source: source } = coaching;
+  const acc = evidence.accuracy;
   const range =
     acc?.value != null && acc.low != null && acc.high != null
-      ? `${Math.round(acc.value * 100)}% (likely between ${Math.round(acc.low * 100)}% and ${Math.round(acc.high * 100)}%)`
+      ? `${Math.round(acc.value * 100)}% of the time (likely between ${Math.round(acc.low * 100)}% and ${Math.round(acc.high * 100)}%)`
       : null;
-  const label = { high: "High", moderate: "Moderate", low: "Low" }[evidence?.reliability ?? (lowConfidence ? "low" : "moderate")];
+  const label = { high: "High", moderate: "Moderate", low: "Low" }[evidence.reliability];
   return (
-    <div className="flex gap-2 rounded-xl border border-border bg-surface p-4 text-sm text-muted">
-      <Info className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
-      <div className="space-y-1">
-        <p>
-          <span className="font-medium text-text">Confidence: {label}.</span> Based on {games} games
-          {evidence ? `, and tested on the ${evidence.games_tested} most recent ones it hadn't seen` : ""}.
-          {range && ` It called the result correctly ${range} of the time.`}
-        </p>
-        {evidence?.reasons.map((r) => <p key={r}>{r}</p>)}
-        {evidence?.reliability === "low" && (
-          <p>Until that changes, "what if" estimates are hidden and the tips below are based on your averages only.</p>
-        )}
+    <Card title="What the numbers say">
+      <div className="grid gap-5 lg:grid-cols-2">
+        <div>
+          <div className="mb-2 text-xs text-muted">If you matched players at your rank</div>
+          {whatIfs.length ? (
+            <ul className="space-y-2 text-sm">
+              {whatIfs.map((w) => (
+                <li key={w.stat} className="flex items-start justify-between gap-3">
+                  <span>{w.text}</span>
+                  <span className="tabular shrink-0 font-semibold text-win">+{Math.round(w.win_rate_delta * 100)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted">
+              {source
+                ? "None of your below-typical habits moves the win chance much."
+                : "Shown once a model has passed its tests on held-out games."}
+            </p>
+          )}
+          {adjustment && <p className="mt-4 text-sm">{adjustment.text}</p>}
+        </div>
+        <div className="flex gap-2 text-sm text-muted">
+          <Info className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
+          <div className="space-y-1">
+            {source === "population" ? (
+              <p>
+                Estimates come from a model trained on games from players across ranks, and checked on games it hadn't
+                seen. They show what usually goes with winning, not a guarantee.
+              </p>
+            ) : source === "personal" ? (
+              <p>
+                <span className="font-medium text-text">Confidence: {label}.</span> Estimates come from a model of your
+                own {games} games
+                {evidence.games_tested ? `, tested on the ${evidence.games_tested} most recent ones it hadn't seen` : ""}.
+                {range && ` It called the result correctly ${range}.`}
+              </p>
+            ) : (
+              <p>
+                <span className="font-medium text-text">Confidence: {label}.</span> No model has earned trust yet, so
+                the advice here compares your averages with your own wins and with players at your rank.
+              </p>
+            )}
+            {source !== "population" && evidence.reasons.map((r) => <p key={r}>{r}</p>)}
+          </div>
+        </div>
       </div>
-    </div>
+    </Card>
   );
 }

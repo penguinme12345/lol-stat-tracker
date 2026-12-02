@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import { DiffChart, EventLegend } from "../components/DiffChart";
 import { WinChanceChart, pct, points } from "../components/WinChanceChart";
 import { Badge, Card, ChampionIcon, EmptyState, ErrorState, ItemIcon, Skeleton, Stat, cx } from "../components/ui";
-import type { ScoreboardRow, WinProbability } from "../lib/api";
+import type { ExplanationFactor, GameExplanation, ScoreboardRow, WinProbability } from "../lib/api";
 import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
 import { useMatchDetail } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
@@ -55,6 +55,8 @@ export function MatchDetail() {
       </div>
 
       <WinChanceCard wp={d.win_probability} />
+
+      {d.explanation && <ExplanationCard explanation={d.explanation} win={win} />}
 
       {timeline ? (
         <div className="grid gap-5 lg:grid-cols-2">
@@ -208,5 +210,67 @@ function WinChanceCard({ wp }: { wp: WinProbability | undefined }) {
         </div>
       </div>
     </Card>
+  );
+}
+
+/** Which of the player's stats pushed this game's predicted result up or down, from a model that passed its tests. */
+function ExplanationCard({ explanation, win }: { explanation: GameExplanation; win: boolean }) {
+  const { helped, hurt, source } = explanation;
+  if (!helped.length && !hurt.length) return null;
+  const biggest = Math.max(...[...helped, ...hurt].map((f) => Math.abs(f.impact)), 0.01);
+  const who = source === "population" ? "games from players across ranks" : "your own games";
+  return (
+    <Card title={win ? "What won this game" : "What decided this game"}>
+      <div className="grid gap-5 md:grid-cols-2">
+        <FactorList title="Helped you" factors={helped} biggest={biggest} tone="win" empty="Nothing stood out in your favor." />
+        <FactorList title="Hurt you" factors={hurt} biggest={biggest} tone="loss" empty="Nothing stood out against you." />
+      </div>
+      <p className="mt-4 text-xs text-muted">
+        From a model trained on {who}, compared with a typical game at your rank (or your own typical game when the site lacks rank data). It shows what usually goes
+        with winning or losing, not the only reason.
+      </p>
+    </Card>
+  );
+}
+
+function FactorList({
+  title,
+  factors,
+  biggest,
+  tone,
+  empty,
+}: {
+  title: string;
+  factors: ExplanationFactor[];
+  biggest: number;
+  tone: "win" | "loss";
+  empty: string;
+}) {
+  return (
+    <div>
+      <div className="mb-2 text-xs text-muted">{title}</div>
+      {factors.length ? (
+        <ul className="space-y-3">
+          {factors.map((f) => (
+            <li key={f.feature}>
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="font-medium">{f.label}</span>
+                <span className="tabular text-muted">
+                  <span className="text-text">{f.value_text}</span> vs {f.typical_text} typical
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 rounded-full bg-surface-2">
+                <div
+                  className={cx("h-full rounded-full", tone === "win" ? "bg-win" : "bg-loss")}
+                  style={{ width: `${Math.max(6, (Math.abs(f.impact) / biggest) * 100)}%` }}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted">{empty}</p>
+      )}
+    </div>
   );
 }
