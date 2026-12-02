@@ -297,8 +297,12 @@ export class ApiError extends Error {
   }
 }
 
+/** Where the API lives. Empty when the same server hosts the page and the API; set VITE_API_URL when they're
+ * hosted separately (e.g. the page on Vercel and the API on Fly). */
+const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...init });
+  const res = await fetch(API_BASE + path, { headers: { "Content-Type": "application/json" }, ...init });
   let body: unknown = null;
   try {
     body = await res.json();

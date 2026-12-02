@@ -31,8 +31,10 @@ class SyncWorker:
         crawler: Crawler | None = None,
         population_min_rows: int = 3000,
         population_max_rows: int = 200000,
+        server_training: bool = True,
     ):
         self.db = db
+        self.server_training = server_training
         self.crawler = crawler
         self.population_min_rows = population_min_rows
         self.population_max_rows = population_max_rows
@@ -80,11 +82,12 @@ class SyncWorker:
 
     def background_step(self) -> bool:
         """One small piece of background work, in priority order. False when there's nothing to do."""
-        with self.db.session() as session:
-            if population.extract_pending(session, limit=25):
+        if self.server_training:
+            with self.db.session() as session:
+                if population.extract_pending(session, limit=25):
+                    return True
+            if self.train_models():
                 return True
-        if self.train_models():
-            return True
         return bool(self.crawler and self.crawler.step(self.db.session))
 
     def _loop(self) -> None:
