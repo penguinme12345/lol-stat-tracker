@@ -1,0 +1,38 @@
+# Fly.io: the API and sync worker on one small machine. Setup: docs/free-hosting.md
+# `app` must be unique on Fly: change it to your own name before the first deploy.
+app = "lol-coach-tracker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8000"
+  # Fly's proxy is the one hop in front of the app; per-visitor rate limits depend on this.
+  TRUSTED_PROXY_HOPS = "1"
+  # Shared models are trained on a PC and shipped in lol_stat_tracker/web/published_models.
+  SERVER_TRAINING = "0"
+  CRAWL_MATCHES_PER_HOUR = "0"
+  SYNC_MATCH_COUNT = "30"
+  AI_WRITEUP = "0"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Sleeps when nobody is using it and wakes on the next request (a few seconds), which keeps the bill near zero.
+  # Interrupted syncs are picked up again when it wakes.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  # One process holds the sync worker, and Riot limits are per key, so run exactly one machine.
+  size = "shared-cpu-1x"
+  memory = "512mb"

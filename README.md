@@ -48,15 +48,12 @@ How it works:
 
 ### Deploying
 
-The repo includes a `Dockerfile` and a Render Blueprint (`render.yaml`): one web service plus one Postgres database,
-about $13/month on Render's smallest paid plans. A free web plan won't work because it sleeps and stops the sync
-worker.
+The free setup: the website on Vercel, the API on one small Fly.io machine and the database on Neon's free plan,
+with the shared models trained on your own PC and committed to the repo. Step by step:
+[docs/free-hosting.md](docs/free-hosting.md). Config: `fly.toml` and `frontend/vercel.json`.
 
-1. In Render: **New → Blueprint**, pick this repository.
-2. Set `RIOT_API_KEY` on the web service.
-3. Deploy. Migrations run automatically on start.
-
-Any host that runs a Docker image with a Postgres `DATABASE_URL` works the same way (Fly.io, Railway, etc.).
+Any host that runs the `Dockerfile` with a Postgres `DATABASE_URL` works too. A host with more memory can collect
+games and train the shared models itself: leave `SERVER_TRAINING` on and set `CRAWL_MATCHES_PER_HOUR`.
 
 **Riot key:** a development key expires every 24 hours, so it's only for testing. A public site needs a
 Production key: register the product on the Riot developer portal once the site is deployed, since Riot reviews a
@@ -127,7 +124,7 @@ Endpoints:
 
 ## Riot Proxy (for sharing app without exposing your Riot key)
 
-Run this service on a public HTTPS host (Render/Fly.io/Railway/AWS):
+Run this service on a public HTTPS host (Fly.io, Railway, AWS, etc.):
 
 ```bash
 uvicorn lol_stat_tracker.proxy_server:app --host 0.0.0.0 --port 8080

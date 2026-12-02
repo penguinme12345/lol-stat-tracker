@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from lol_stat_tracker.ml import bundle
 from lol_stat_tracker.riot_client import (
     PLATFORM_ROUTING,
     RateLimiter,
@@ -132,6 +133,7 @@ def create_app(
         crawler=Crawler(client_factory, settings.crawl_matches_per_hour, settings.crawl_platforms),
         population_min_rows=settings.population_min_rows,
         population_max_rows=settings.population_max_rows,
+        server_training=settings.server_training,
     )
     run_worker = settings.run_worker if start_worker is None else start_worker
     lookup_limiter = IpRateLimiter(settings.lookups_per_ip_per_minute)
@@ -146,6 +148,12 @@ def create_app(
             if database and database != ":memory:":
                 Path(database).parent.mkdir(parents=True, exist_ok=True)
             db.create_all()
+        try:
+            with db.session() as session:
+                # A server that trains its own models keeps them; the bundle only fills gaps.
+                bundle.import_bundle(session, keep_server_trained=settings.server_training)
+        except Exception:
+            logger.exception("Couldn't load the bundled models; the site runs without them")
         if run_worker:
             worker.start()
         yield

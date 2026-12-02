@@ -51,6 +51,11 @@ class Settings:
             p.strip().lower() for p in os.getenv("CRAWL_PLATFORMS", "").split(",") if p.strip()
         )
     )
+    # Train shared models and extract population rows on the server. Off for small hosts, where the models are
+    # trained on a PC (python -m lol_stat_tracker.pc) and shipped in web/published_models instead.
+    server_training: bool = field(
+        default_factory=lambda: os.getenv("SERVER_TRAINING", "1").strip().lower() not in {"0", "false", "no"}
+    )
     # Population models train once this many player-games (ten per game) are stored.
     population_min_rows: int = field(default_factory=lambda: _int("POPULATION_MIN_ROWS", 3000))
     population_max_rows: int = field(default_factory=lambda: _int("POPULATION_MAX_ROWS", 200000))
