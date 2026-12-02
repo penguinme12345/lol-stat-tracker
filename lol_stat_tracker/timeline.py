@@ -239,7 +239,8 @@ def extract_timeline_features(
         "late_game_deaths_post20": 0,
         "death_rate_after_15": 0.0,
         "time_to_first_tower_min": duration_min,
-        **DEATH_PATTERN_DEFAULTS,
+        # Unknown without a timeline (not zero), so these games don't drag the death-pattern averages down.
+        **dict.fromkeys(DEATH_PATTERN_DEFAULTS),
         "timeline_warning": "timeline_missing",
     }
     if not timeline:

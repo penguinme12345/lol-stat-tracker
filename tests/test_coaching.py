@@ -375,3 +375,19 @@ def test_against_own_wins_a_pattern_must_rise_faster_than_deaths() -> None:
     # Now enemy-side deaths triple in losses while deaths only double: that one stands out.
     df["deaths_enemy_side"] = np.where(df["win"] == 1, 0.3, 0.9) + rng.normal(0, 0.01, len(df))
     assert coaching.death_breakdown(df, None)["top"] == "deaths_enemy_side"
+
+
+def test_games_without_a_timeline_leave_death_patterns_unknown() -> None:
+    from lol_stat_tracker.timeline import extract_timeline_features
+
+    row = extract_timeline_features(None, 3, 8, 100, 30.0)
+    assert all(row[k] is None for k in coaching.DEATH_PATTERNS)
+    # Such games are left out of the averages instead of counting as games with no deaths of each kind.
+    df = _with_patterns(games(), caught=2.0)
+    with_gaps = df.copy()
+    with_gaps.loc[with_gaps.index[-5:], list(coaching.DEATH_PATTERNS)] = None
+    full = coaching.death_breakdown(df.iloc[:-5], None)
+    gapped = coaching.death_breakdown(with_gaps, None)
+    assert gapped["games"] == full["games"]
+    caught = {p["stat"]: p["you"] for p in gapped["patterns"]}["deaths_caught_alone"]
+    assert caught == pytest.approx({p["stat"]: p["you"] for p in full["patterns"]}["deaths_caught_alone"])
