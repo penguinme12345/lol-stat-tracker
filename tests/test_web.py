@@ -497,11 +497,14 @@ def test_population_pipeline_end_to_end(env) -> None:
     # Rows from an older feature extraction are queued to be read again, then replaced.
     with db.session() as session:
         session.query(ParticipantGame).update({ParticipantGame.feature_version: 1})
+    # The server's worker does this itself (once per start) before it trains on them.
+    worker._stale_checked = False
+    assert worker.background_step() is True
     with db.session() as session:
-        assert population.mark_stale(session) == games
+        assert population.mark_stale(session) == 0  # already queued by the worker
+    while worker.background_step():
+        pass
     with db.session() as session:
-        while population.extract_pending(session, limit=10):
-            pass
         from lol_stat_tracker.web.models import FEATURE_VERSION
 
         versions = {v for (v,) in session.query(ParticipantGame.feature_version).distinct()}

@@ -46,6 +46,7 @@ class SyncWorker:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._stale_checked = False
 
     def start(self) -> None:
         with self.db.session() as session:
@@ -83,6 +84,14 @@ class SyncWorker:
     def background_step(self) -> bool:
         """One small piece of background work, in priority order. False when there's nothing to do."""
         if self.server_training:
+            if not self._stale_checked:
+                # Once per start: rows from an older feature extraction are read again before training uses them.
+                with self.db.session() as session:
+                    restaged = population.mark_stale(session)
+                self._stale_checked = True
+                if restaged:
+                    logger.info("Re-extracting %d games stored with older features", restaged)
+                    return True
             with self.db.session() as session:
                 if population.extract_pending(session, limit=25):
                     return True
