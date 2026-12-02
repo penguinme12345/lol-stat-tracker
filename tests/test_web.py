@@ -491,6 +491,21 @@ def test_population_pipeline_end_to_end(env) -> None:
     assert "cs_per_min" in stats
     assert 0 <= stats["cs_per_min"]["percentile"] <= 100
     assert stats["deaths"]["better_than_pct"] == 100 - stats["deaths"]["percentile"]
+    # Death patterns are compared as averages per game.
+    assert set(comparison["death_means"]) >= {"deaths", "deaths_caught_alone", "deaths_before_enemy_objective"}
+
+    # Rows from an older feature extraction are queued to be read again, then replaced.
+    with db.session() as session:
+        session.query(ParticipantGame).update({ParticipantGame.feature_version: 1})
+    with db.session() as session:
+        assert population.mark_stale(session) == games
+    with db.session() as session:
+        while population.extract_pending(session, limit=10):
+            pass
+        from lol_stat_tracker.web.models import FEATURE_VERSION
+
+        versions = {v for (v,) in session.query(ParticipantGame.feature_version).distinct()}
+        assert versions == {FEATURE_VERSION}
 
 
 def test_crawler_respects_hourly_budget(env) -> None:

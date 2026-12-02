@@ -26,6 +26,8 @@ class Stat:
     fmt: str  # "int", "dec", "pct", "signed"
     tip: str
     step: float  # a realistic improvement to aim for when there's no benchmark
+    # Stats in the same family say the same thing; only one of them is coached at a time.
+    family: str = ""
 
 
 # Things the player controls. Champion, teammates and game length are deliberately absent.
@@ -36,6 +38,7 @@ CONTROLLABLE: dict[str, Stat] = {
         "dec",
         "Track the enemy jungler, ward before you push, and back when you're low instead of staying for one more wave.",
         0.7,
+        "deaths",
     ),
     "deaths": Stat(
         "deaths per game",
@@ -43,6 +46,7 @@ CONTROLLABLE: dict[str, Stat] = {
         "dec",
         "Before each fight, ask whether you know where the enemy jungler and mid are. If not, don't be the closest one.",
         1.0,
+        "deaths",
     ),
     "cs_10": Stat(
         "CS at 10 minutes",
@@ -64,6 +68,15 @@ CONTROLLABLE: dict[str, Stat] = {
         "signed",
         "Trade when your opponent goes for a last hit, and take plates when their jungler shows on the other side.",
         150,
+        "lane",
+    ),
+    "xp_diff_10": Stat(
+        "XP lead over your lane opponent at 10",
+        1,
+        "signed",
+        "Stay in XP range of every wave, even when you can't last-hit safely, and time your backs with a pushed wave.",
+        150,
+        "lane",
     ),
     "kill_participation": Stat(
         "kill participation",
@@ -93,6 +106,13 @@ CONTROLLABLE: dict[str, Stat] = {
         "Look at the dragon timer at every back and be there 30 seconds before it spawns.",
         0.1,
     ),
+    "turret_participation_rate": Stat(
+        "tower participation",
+        1,
+        "pct",
+        "After you win a fight or take an objective, hit the nearest tower before you back.",
+        0.1,
+    ),
     "damage_per_min": Stat(
         "damage to champions per minute",
         1,
@@ -102,6 +122,8 @@ CONTROLLABLE: dict[str, Stat] = {
     ),
 }
 
+# A habit is "below typical" at or under this "better than X% of games" mark.
+WEAK_PCT = 40
 # Fewer games than this in a group and a win/loss comparison is too noisy to use.
 MIN_GROUP = 5
 # Smallest standardized win/loss difference worth coaching on from a player's own games alone.
@@ -144,12 +166,21 @@ def win_loss_effect(df: pd.DataFrame, stat: str) -> float | None:
     return float((wins.mean() - losses.mean()) / pooled * CONTROLLABLE[stat].direction)
 
 
-def choose_focus(
+# Deaths go up in every lost game, so a win/loss gap in deaths is partly the loss itself, not a habit. Their score
+# is scaled down so other habits get a fair look, and a death focus is narrowed to how the deaths happen.
+DEATH_FAMILY_WEIGHT = 0.5
+
+
+def _family(stat: str) -> str:
+    return CONTROLLABLE[stat].family or stat
+
+
+def focus_candidates(
     df: pd.DataFrame, comparison: dict[str, Any] | None, drivers: dict[str, float]
-) -> dict[str, Any] | None:
-    """The one controllable habit with the biggest gap, weighted by how much it matters for winning."""
+) -> list[dict[str, Any]]:
+    """Every controllable habit with a real gap, best first: gap weighted by how much it matters for winning."""
     by_stat = {s["stat"]: s for s in (comparison or {}).get("stats", [])}
-    best: tuple[float, dict[str, Any]] | None = None
+    scored: list[tuple[float, dict[str, Any]]] = []
     for stat in CONTROLLABLE:
         if stat not in df:
             continue
@@ -161,15 +192,21 @@ def choose_focus(
         effect = win_loss_effect(df, stat)
         bench = by_stat.get(stat)
         if bench:
-            gap = max(0.0, (50 - bench["better_than_pct"]) / 50)  # 0 at typical, 1 at the bottom
+            # Only habits clearly below typical (the same line as "what's holding you back").
+            if bench["better_than_pct"] > WEAK_PCT:
+                continue
+            gap = (50 - bench["better_than_pct"]) / 50  # 0 at typical, 1 at the bottom
             target = bench["median"]
             compare = "rank"
         else:
             wins = pd.to_numeric(df.loc[df["win"] == 1, stat], errors="coerce").dropna()
             if len(wins) < MIN_GROUP or not _better(stat, float(wins.mean()), you):
                 continue
-            # Without rank data, only coach on habits that clearly differ between this player's wins and losses.
-            if effect is None or effect < MIN_EFFECT:
+            # Without rank data, only coach on habits that clearly differ between this player's wins and losses:
+            # big enough to matter, and bigger than chance would give with this many games (one-sided 95%).
+            n_losses = int(pd.to_numeric(df.loc[df["win"] == 0, stat], errors="coerce").notna().sum())
+            noise = 1.645 * math.sqrt(1 / len(wins) + 1 / max(n_losses, 1))
+            if effect is None or effect < max(MIN_EFFECT, noise):
                 continue
             target = float(wins.mean())
             sd = float(values.std(ddof=1) or 0)
@@ -177,10 +214,11 @@ def choose_focus(
             compare = "wins"
         if gap <= 0 or not _better(stat, target, you):
             continue
-        weight = 1.0 + 2.0 * drivers.get(stat, 0.0) + max(effect or 0.0, 0.0)
-        score = gap * weight
-        if best is None or score > best[0]:
-            best = (
+        is_death = _family(stat) == "deaths"
+        weight = 1.0 + 2.0 * drivers.get(stat, 0.0) + (0.0 if is_death else max(effect or 0.0, 0.0))
+        score = gap * weight * (DEATH_FAMILY_WEIGHT if is_death else 1.0)
+        scored.append(
+            (
                 score,
                 {
                     "stat": stat,
@@ -191,9 +229,18 @@ def choose_focus(
                     "effect": effect,
                 },
             )
-    if best is None:
-        return None
-    pick = best[1]
+        )
+    scored.sort(key=lambda item: item[0], reverse=True)
+    out, seen = [], set()
+    for score, pick in scored:
+        if _family(pick["stat"]) in seen:
+            continue
+        seen.add(_family(pick["stat"]))
+        out.append({**pick, "score": score})
+    return out
+
+
+def _describe_focus(pick: dict[str, Any]) -> dict[str, Any]:
     info = CONTROLLABLE[pick["stat"]]
     # Aim for a realistic step, not the whole gap at once.
     gap = pick["target"] - pick["you"]
@@ -214,11 +261,222 @@ def choose_focus(
     }
 
 
+def choose_focus(
+    df: pd.DataFrame,
+    comparison: dict[str, Any] | None,
+    drivers: dict[str, float],
+    deaths: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """The one controllable habit most worth fixing. A death focus becomes the specific way the player dies."""
+    candidates = focus_candidates(df, comparison, drivers)
+    if not candidates:
+        return None
+    pick = candidates[0]
+    if _family(pick["stat"]) == "deaths" and deaths and (deaths.get("top") or deaths.get("most_common")):
+        return _death_focus(deaths, pick)
+    return _describe_focus(pick)
+
+
+def next_up(
+    df: pd.DataFrame,
+    comparison: dict[str, Any] | None,
+    drivers: dict[str, float],
+    focus: dict[str, Any] | None,
+    limit: int = 2,
+    deaths: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """The next habits after the focus, each from a different family, so the advice isn't one idea repeated."""
+    taken = set()
+    if focus:
+        taken.add(_family(focus["stat"]) if focus["stat"] in CONTROLLABLE else "deaths")
+    out = []
+    for pick in focus_candidates(df, comparison, drivers):
+        if _family(pick["stat"]) in taken:
+            continue
+        if _family(pick["stat"]) == "deaths" and deaths and (deaths.get("top") or deaths.get("most_common")):
+            item = _death_focus(deaths, pick)
+        else:
+            item = _describe_focus(pick)
+        out.append({k: item[k] for k in ("stat", "label", "you", "target", "compare", "headline", "why", "tip", "fmt")})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _headline(stat: str, goal: float) -> str:
     info = CONTROLLABLE[stat]
     if info.direction < 0:
         return f"Get your {info.label} down to {describe(stat, goal)}"
     return f"Get your {info.label} up to {describe(stat, goal)}"
+
+
+# ---------------------------------------------------------------------------
+# How the deaths happen
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DeathPattern:
+    label: str  # "deaths caught alone", used in "1.4 deaths caught alone per game"
+    title: str  # short name for a list
+    headline: str  # focus headline
+    tip: str
+
+
+DEATH_PATTERNS: dict[str, DeathPattern] = {
+    "deaths_caught_alone": DeathPattern(
+        "deaths caught alone",
+        "Caught alone by 2+ enemies",
+        "Stop getting caught alone",
+        "When two or more enemies are missing from the map, stay within reach of your team or inside your own "
+        "wards. Push a side wave only while they're shown somewhere else.",
+    ),
+    "deaths_solo_lost": DeathPattern(
+        "lost 1v1s",
+        "Lost a 1v1",
+        "Take fewer losing 1v1s",
+        "Before you fight alone, compare levels, items and summoner spells. If you're behind on any of them, "
+        "let the wave go and back off.",
+    ),
+    "deaths_enemy_side": DeathPattern(
+        "deaths alone on the enemy's side of the map",
+        "Alone on the enemy's side",
+        "Stop dying alone past the river",
+        "Only cross the river with a ward ahead of you or a teammate close by, and leave once your wave is pushed.",
+    ),
+    "deaths_before_enemy_objective": DeathPattern(
+        "deaths right before an enemy objective",
+        "Right before the enemy took an objective",
+        "Stay alive before dragon, grubs and baron",
+        "About a minute before an objective spawns, reset and walk there with your team instead of farming "
+        "far away. Dying then hands it over for free.",
+    ),
+    "deaths_while_ahead": DeathPattern(
+        "deaths while your team was ahead",
+        "While your team was ahead",
+        "Stop giving away leads",
+        "When your team is ahead, fight inside your vision and around objectives. Let the enemy walk into you "
+        "instead of chasing into fog.",
+    ),
+    "shutdowns_given": DeathPattern(
+        "shutdowns given up",
+        "Gave up a shutdown",
+        "Stop giving up shutdowns",
+        "With a bounty on you, back and spend it, then fight only next to your team. Your bounty is the enemy's "
+        "comeback gold.",
+    ),
+}
+# A pattern is worth pointing out when it's this much more common than the reference, per game.
+MIN_PATTERN_EXCESS = 0.25
+MIN_PATTERN_RATIO = 1.25
+# With nothing standing out, a death focus names the most common kind when it explains this share of deaths.
+MIN_COMMON_SHARE = 0.3
+
+
+def death_breakdown(df: pd.DataFrame, comparison: dict[str, Any] | None, window: int = 20) -> dict[str, Any] | None:
+    """How the player's deaths happen, per pattern, against players at their rank (or their own wins).
+
+    Against rank averages a pattern stands out when it's clearly more common per game. Against the player's own
+    wins every kind of death is more common in losses, so there a pattern only stands out when it rises faster
+    than deaths overall.
+    """
+    cols = [k for k in DEATH_PATTERNS if k in df]
+    if not cols or "deaths" not in df:
+        return None
+    games = df.dropna(subset=cols).tail(window)
+    if len(games) < MIN_GROUP:
+        return None
+    deaths = float(pd.to_numeric(games["deaths"], errors="coerce").mean())
+    if not deaths:
+        return None
+    rank_means = (comparison or {}).get("death_means") or {}
+    wins = df.dropna(subset=cols)
+    wins = wins[wins["win"] == 1] if "win" in wins else wins.iloc[0:0]
+    use_wins = not rank_means and len(wins) >= MIN_GROUP
+    wins_deaths = float(pd.to_numeric(wins["deaths"], errors="coerce").mean()) if use_wins else 0.0
+    overall_ratio = deaths / wins_deaths if wins_deaths else None
+    who = _who(comparison) if comparison else None
+    patterns = []
+    for key in cols:
+        info = DEATH_PATTERNS[key]
+        you = float(pd.to_numeric(games[key], errors="coerce").mean())
+        typical: float | None = None
+        compare = None
+        if key in rank_means:
+            typical, compare = float(rank_means[key]), "rank"
+        elif use_wins:
+            typical, compare = float(pd.to_numeric(wins[key], errors="coerce").mean()), "wins"
+        stands_out = False
+        if typical is not None and you - typical >= MIN_PATTERN_EXCESS:
+            ratio = you / typical if typical else math.inf
+            needed = MIN_PATTERN_RATIO * (overall_ratio or 1.0) if compare == "wins" else MIN_PATTERN_RATIO
+            stands_out = ratio >= needed
+        share = min(1.0, you / deaths)
+        reference = ""
+        if compare == "rank":
+            reference = f"; {who} average {typical:.1f}"
+        elif compare == "wins":
+            reference = f"; in your wins it's {typical:.1f}"
+        patterns.append(
+            {
+                "stat": key,
+                "title": info.title,
+                "you": you,
+                "typical": typical,
+                "compare": compare,
+                "share": share,
+                "stands_out": bool(stands_out),
+                "text": f"{you:.1f} {info.label} per game ({share * 100:.0f}% of your deaths){reference}.",
+            }
+        )
+    patterns.sort(
+        key=lambda p: (p["stands_out"], p["you"] - (p["typical"] or 0) if p["stands_out"] else p["share"]), reverse=True
+    )
+    top = next((p["stat"] for p in patterns if p["stands_out"]), None)
+    common = max(patterns, key=lambda p: p["share"])
+    return {
+        "games": int(len(games)),
+        "deaths_per_game": deaths,
+        "compare": "rank" if rank_means else ("wins" if use_wins else None),
+        "patterns": patterns,
+        "top": top,
+        # The kind of death that explains the most of them, for a death focus when none clearly stands out.
+        "most_common": common["stat"] if common["share"] >= MIN_COMMON_SHARE else None,
+    }
+
+
+def _death_focus(deaths: dict[str, Any], pick: dict[str, Any]) -> dict[str, Any]:
+    key = deaths["top"] or deaths["most_common"]
+    pattern = next(p for p in deaths["patterns"] if p["stat"] == key)
+    info = DEATH_PATTERNS[key]
+    you, typical, per_game = pattern["you"], pattern["typical"], deaths["deaths_per_game"]
+    lead = (
+        f"Over your last {deaths['games']} games, {you:.1f} of your {per_game:.1f} deaths a game "
+        f"({pattern['share'] * 100:.0f}%) were {info.title[0].lower() + info.title[1:]}"
+    )
+    if pattern["stands_out"]:
+        goal = you - min(you - typical, max(0.3, (you - typical) / 2))
+        against = "players at your rank average" if pattern["compare"] == "rank" else "in your wins it's"
+        why = f"{lead}; {against} {typical:.1f}."
+    else:
+        # Nothing to compare against that clearly differs: aim to cut the most common kind by a quarter.
+        goal, typical = you - max(0.3, you * 0.25), None
+        why = f"{lead}, more than any other kind."
+    return {
+        "stat": key,
+        "you": you,
+        "games": deaths["games"],
+        "target": typical if typical is not None else goal,
+        "compare": pattern["compare"] or "wins",
+        "effect": pick.get("effect"),
+        "label": info.label + " per game",
+        "goal": max(goal, 0.0),
+        "headline": f"{info.headline}: {max(goal, 0.0):.1f} a game or fewer",
+        "why": why,
+        "tip": info.tip,
+        "fmt": "dec",
+        "direction": -1,
+    }
 
 
 def progress(df: pd.DataFrame, stat: str, window: int = 10) -> dict[str, Any]:
@@ -233,7 +491,8 @@ def progress(df: pd.DataFrame, stat: str, window: int = 10) -> dict[str, Any]:
     out: dict[str, Any] = {"series": series, "recent": float(recent.mean()) if len(recent) else None}
     if len(previous) >= MIN_GROUP and len(recent) >= MIN_GROUP:
         out["previous"] = float(previous.mean())
-        delta = (out["recent"] - out["previous"]) * CONTROLLABLE[stat].direction
+        direction = CONTROLLABLE[stat].direction if stat in CONTROLLABLE else -1  # death patterns: lower is better
+        delta = (out["recent"] - out["previous"]) * direction
         noise = float(values.std(ddof=1) or 0) / math.sqrt(window)
         out["trend"] = "improving" if delta > noise else "slipping" if delta < -noise else "steady"
     else:
@@ -259,7 +518,7 @@ def strengths_and_weaknesses(comparison: dict[str, Any] | None) -> tuple[list[di
         }
 
     strengths = [item(s) for s in ranked if s["better_than_pct"] >= 60][:3]
-    weaknesses = [item(s) for s in reversed(ranked) if s["better_than_pct"] <= 40][:3]
+    weaknesses = [item(s) for s in reversed(ranked) if s["better_than_pct"] <= WEAK_PCT][:3]
     return strengths, weaknesses
 
 
@@ -384,7 +643,15 @@ def what_ifs(
             }
         )
     out.sort(key=lambda w: w["win_rate_delta"], reverse=True)
-    return out[:max_items]
+    # One death stat at most: the rest say the same thing and would push other habits off the list.
+    kept, families = [], set()
+    for item in out:
+        family = _family(item["stat"])
+        if family in families:
+            continue
+        families.add(family)
+        kept.append(item)
+    return kept[:max_items]
 
 
 # ---------------------------------------------------------------------------
@@ -425,12 +692,9 @@ def _original(name: str) -> str:
 
 # Stats a per-game explanation may name: (label, format, direction). Composite indices and context-only columns
 # (game length, champion, how the lane opponent was matched) are left out because they don't tell the player
-# what to do differently.
+# what to do differently. So are kills, deaths, assists and KDA: they move with the result itself, so "you died a
+# lot in a lost game" crowds out the habits that led there. Deaths still show up through their timing.
 EXPLAINABLE: dict[str, tuple[str, str, int]] = {
-    "kills": ("Kills", "int", 1),
-    "deaths": ("Deaths", "int", -1),
-    "assists": ("Assists", "int", 1),
-    "kda": ("KDA", "dec", 1),
     "cs_per_min": ("CS per minute", "dec", 1),
     "damage_per_min": ("Damage per minute", "int", 1),
     "gold_per_min": ("Gold per minute", "int", 1),
@@ -560,9 +824,11 @@ def build(
     role_df = df
     if comparison and "role" in df:
         role_df = df[df["role"] == comparison.get("role")].reset_index(drop=True)
-    focus = choose_focus(role_df, comparison, drivers)
+    deaths = death_breakdown(role_df, comparison)
+    focus = choose_focus(role_df, comparison, drivers, deaths)
     if focus:
         focus["progress"] = progress(role_df, focus["stat"])
+    also = next_up(role_df, comparison, drivers, focus, deaths=deaths)
     strengths, weaknesses = strengths_and_weaknesses(comparison)
     frm = form(df)
     score = performance_score(comparison, df)
@@ -570,6 +836,8 @@ def build(
         "summary": summary(focus, frm, score, adjustment),
         "performance": score,
         "focus": focus,
+        "next_up": also,
+        "deaths": deaths,
         "strengths": strengths,
         "weaknesses": weaknesses,
         "form": frm,

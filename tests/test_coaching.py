@@ -85,10 +85,35 @@ def test_focus_is_the_weak_controllable_habit() -> None:
 
 
 def test_focus_without_rank_data_uses_own_wins() -> None:
-    df = games()
+    df = games(seed=1)
     focus = coaching.choose_focus(df, None, drivers={})
     assert focus is not None and focus["compare"] == "wins"
     assert focus["stat"] in {"deaths_before_15", "deaths"}
+
+
+def test_another_habit_that_separates_wins_beats_deaths() -> None:
+    # Deaths always rise in losses, so a habit that separates wins from losses about as well comes first.
+    rng = np.random.default_rng(4)
+    df = games(n=60, seed=4)
+    df["vision_per_min"] = np.where(df["win"] == 1, 1.0, 0.6) + rng.normal(0, 0.15, len(df))
+    focus = coaching.choose_focus(df, None, drivers={})
+    assert focus["stat"] == "vision_per_min"
+    also = coaching.next_up(df, None, {}, focus)
+    assert [a["stat"] for a in also] == ["deaths_before_15"]
+
+
+def test_noise_habits_need_more_than_chance_without_rank_data() -> None:
+    df = games(n=10, seed=2)
+    df["cs_per_min"] = np.where(df["win"] == 1, 7.6, 7.4) + np.random.default_rng(0).normal(0, 0.4, len(df))
+    assert all(c["stat"] != "cs_per_min" for c in coaching.focus_candidates(df, None, {}))
+
+
+def test_one_idea_per_family() -> None:
+    df = games()
+    comp = comparison_for(df)
+    comp["stats"].append({**comp["stats"][0], "stat": "deaths", "median": 4.0, "better_than_pct": 5.0})
+    stats = [c["stat"] for c in coaching.focus_candidates(df, comp, {})]
+    assert len([s for s in stats if s in {"deaths", "deaths_before_15"}]) == 1
 
 
 def test_progress_detects_improvement() -> None:
@@ -173,18 +198,30 @@ def test_population_model_explanations_and_trust(monkeypatch) -> None:
     assert set(explained) == set(player["match_id"])
     assert all(e["source"] == "population" for e in explained.values())
     worst = player.loc[player["gold_diff_15"].idxmin(), "match_id"]
-    assert explained[worst]["hurt"][0]["feature"] in {"gold_diff_15", "deaths"}
+    assert explained[worst]["hurt"][0]["feature"] in {"gold_diff_15", "deaths_before_15"}
+    named = {f["feature"] for e in explained.values() for f in e["helped"] + e["hurt"]}
+    assert not named & {"kills", "deaths", "assists", "kda"}
 
 
 def test_explanations_never_credit_a_worse_than_typical_stat() -> None:
-    rows = pd.DataFrame({"assists": [3.0, 12.0], "deaths": [9.0, 2.0], "aggression_index": [1.0, 1.0]})
-    names = ["num__assists", "num__deaths", "num__aggression_index"]
-    # The model credits low assists in game 0 (an interaction); that must not show as "helped".
+    rows = pd.DataFrame({"vision_per_min": [0.4, 1.2], "deaths_before_15": [4.0, 0.0], "aggression_index": [1.0, 1.0]})
+    names = ["num__vision_per_min", "num__deaths_before_15", "num__aggression_index"]
+    # The model credits low vision in game 0 (an interaction); that must not show as "helped".
     contrib = np.array([[0.5, -0.4, 0.9], [0.3, 0.2, -0.9]])
-    out = coaching.explain_games(names, contrib, rows, typical={"assists": 8.0, "deaths": 5.0, "aggression_index": 0.0})
-    assert out[0]["helped"] == [] and [f["feature"] for f in out[0]["hurt"]] == ["deaths"]
-    assert [f["feature"] for f in out[1]["helped"]] == ["assists", "deaths"]
-    assert out[1]["helped"][0]["label"] == "Assists" and out[1]["hurt"] == []
+    typical = {"vision_per_min": 0.8, "deaths_before_15": 1.0, "aggression_index": 0.0}
+    out = coaching.explain_games(names, contrib, rows, typical=typical)
+    assert out[0]["helped"] == [] and [f["feature"] for f in out[0]["hurt"]] == ["deaths_before_15"]
+    assert [f["feature"] for f in out[1]["helped"]] == ["vision_per_min", "deaths_before_15"]
+    assert out[1]["helped"][0]["label"] == "Vision per minute" and out[1]["hurt"] == []
+
+
+def test_explanations_skip_kills_deaths_and_kda() -> None:
+    rows = pd.DataFrame({"deaths": [9.0], "kda": [0.8], "cs_per_min": [5.0]})
+    contrib = np.array([[-2.0, -1.0, -0.3]])
+    out = coaching.explain_games(
+        ["num__deaths", "num__kda", "num__cs_per_min"], contrib, rows, {"deaths": 4.0, "kda": 3.0, "cs_per_min": 7.0}
+    )
+    assert [f["feature"] for f in out[0]["hurt"]] == ["cs_per_min"]
 
 
 def test_rank_focus_uses_only_the_benchmark_role() -> None:
@@ -196,3 +233,145 @@ def test_rank_focus_uses_only_the_benchmark_role() -> None:
     assert payload["focus"]["stat"] == "deaths_before_15"
     assert payload["focus"]["you"] > 2.0
     assert len(payload["focus"]["progress"]["series"]) == 30
+
+
+# ---------------------------------------------------------------------------
+# How deaths happen
+# ---------------------------------------------------------------------------
+
+
+def _timeline(events: list[dict], minutes: int = 30, blue_lead: int = 0) -> dict:
+    frames = []
+    for minute in range(minutes + 1):
+        pfs = {str(p): {"totalGold": 500 + 400 * minute + (blue_lead if p <= 5 else 0)} for p in range(1, 11)}
+        frames.append(
+            {
+                "timestamp": minute * 60_000,
+                "participantFrames": pfs,
+                "events": [e for e in events if e["timestamp"] // 60_000 == minute],
+            }
+        )
+    return {"info": {"frames": frames}}
+
+
+def test_death_patterns_from_a_timeline() -> None:
+    from lol_stat_tracker.timeline import death_patterns
+
+    me, ms = 3, 60_000
+    events = [
+        # Caught by two enemies deep on red's side, nobody from blue anywhere near.
+        {
+            "type": "CHAMPION_KILL",
+            "timestamp": 8 * ms,
+            "victimId": me,
+            "killerId": 7,
+            "assistingParticipantIds": [8],
+            "position": {"x": 11_000, "y": 10_000},
+        },
+        # A fair 1v1 lost in mid.
+        {
+            "type": "CHAMPION_KILL",
+            "timestamp": 12 * ms,
+            "victimId": me,
+            "killerId": 8,
+            "position": {"x": 7400, "y": 7400},
+        },
+        # A teamfight: a teammate gets a kill five seconds later. Red takes dragon a minute after.
+        {
+            "type": "CHAMPION_KILL",
+            "timestamp": 20 * ms,
+            "victimId": me,
+            "killerId": 9,
+            "assistingParticipantIds": [10],
+            "position": {"x": 9800, "y": 4400},
+            "shutdownBounty": 450,
+        },
+        {"type": "CHAMPION_KILL", "timestamp": 20 * ms + 5000, "victimId": 9, "killerId": 1},
+        {"type": "ELITE_MONSTER_KILL", "timestamp": 21 * ms, "monsterType": "DRAGON", "killerTeamId": 200},
+        # Blue's own dragon doesn't count.
+        {"type": "ELITE_MONSTER_KILL", "timestamp": 12 * ms + 30_000, "monsterType": "DRAGON", "killerTeamId": 100},
+    ]
+    out = death_patterns(_timeline(events, blue_lead=400), me, 100)
+    assert out == {
+        "deaths_caught_alone": 1,
+        "deaths_solo_lost": 1,
+        "deaths_enemy_side": 1,
+        "deaths_before_enemy_objective": 1,
+        "deaths_while_ahead": 1,  # 5 x 400 = 2,000 team gold lead at minute 20
+        "shutdowns_given": 1,
+    }
+    # Red's point of view: the same spot at (11000, 10000) is their own side.
+    red = death_patterns(
+        _timeline([{**events[0], "victimId": 8, "killerId": 2, "assistingParticipantIds": [3]}]), 8, 200
+    )
+    assert red["deaths_enemy_side"] == 0 and red["deaths_caught_alone"] == 1
+
+
+def _with_patterns(df: pd.DataFrame, caught: float, seed: int = 0) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    out = df.copy()
+    for key in coaching.DEATH_PATTERNS:
+        out[key] = rng.poisson(0.3, len(out)).astype(float)
+    out["deaths_caught_alone"] = rng.poisson(caught, len(out)).astype(float)
+    out["deaths"] = out["deaths"].clip(lower=out["deaths_caught_alone"] + 0.5)
+    return out
+
+
+def test_death_focus_names_how_the_deaths_happen() -> None:
+    df = _with_patterns(games(), caught=1.8)
+    comp = comparison_for(df)
+    comp["death_means"] = {k: 0.3 for k in coaching.DEATH_PATTERNS} | {"deaths_caught_alone": 0.6, "deaths": 4.5}
+    payload = coaching.build(df, comp, {"deaths_before_15": 1.0}, None, [], {"reliability": "low"}, None)
+    deaths = payload["deaths"]
+    assert deaths["compare"] == "rank" and deaths["top"] == "deaths_caught_alone"
+    assert deaths["patterns"][0]["stat"] == "deaths_caught_alone" and deaths["patterns"][0]["stands_out"]
+    assert "Gold mid laners average 0.6" in deaths["patterns"][0]["text"]
+    focus = payload["focus"]
+    assert focus["stat"] == "deaths_caught_alone" and focus["headline"].startswith("Stop getting caught alone")
+    assert focus["target"] == 0.6 and focus["target"] <= focus["goal"] < focus["you"]
+    assert focus["progress"]["series"] and focus["tip"] == coaching.DEATH_PATTERNS["deaths_caught_alone"].tip
+    # The habits after the focus come from other families.
+    assert all(n["stat"] not in {"deaths", "deaths_before_15"} for n in payload["next_up"])
+
+
+def test_death_breakdown_without_rank_data_uses_wins_and_needs_a_real_gap() -> None:
+    df = _with_patterns(games(), caught=0.3)
+    out = coaching.death_breakdown(df, None)
+    assert out["compare"] == "wins"
+    assert all(p["compare"] == "wins" and "in your wins" in p["text"] for p in out["patterns"])
+    # Nothing is unusually common here, so no pattern is singled out.
+    assert (
+        out["top"] is None or out["patterns"][0]["you"] - out["patterns"][0]["typical"] >= coaching.MIN_PATTERN_EXCESS
+    )
+
+
+def test_what_ifs_keep_one_death_stat() -> None:
+    df = games()
+    comp = comparison_for(df)
+    comp["stats"].append({**comp["stats"][0], "stat": "deaths", "you": float(df["deaths"].mean()), "median": 2.0})
+
+    def predict(frame: pd.DataFrame) -> np.ndarray:
+        x = frame["deaths_before_15"].to_numpy() + frame["deaths"].to_numpy()
+        return 1 / (1 + np.exp(0.5 * (x - 4.0)))
+
+    stats = [i["stat"] for i in coaching.what_ifs(predict, df, comp)]
+    assert len([s for s in stats if s in {"deaths", "deaths_before_15"}]) == 1
+
+
+def test_against_own_wins_a_pattern_must_rise_faster_than_deaths() -> None:
+    rng = np.random.default_rng(3)
+    df = games(n=40, seed=1)
+    # Every kind of death is twice as common in losses, exactly like deaths overall: nothing stands out.
+    scale = np.where(df["win"] == 1, 1.0, 2.0)
+    df["deaths"] = 3.0 * scale
+    for key in coaching.DEATH_PATTERNS:
+        df[key] = 0.3 * scale
+    df["deaths_caught_alone"] = 1.5 * scale
+    out = coaching.death_breakdown(df, None)
+    assert out["compare"] == "wins" and out["top"] is None
+    assert out["most_common"] == "deaths_caught_alone"
+    focus = coaching.choose_focus(df, None, {}, out)
+    assert focus["stat"] == "deaths_caught_alone" and "more than any other kind" in focus["why"]
+    # Now enemy-side deaths triple in losses while deaths only double: that one stands out.
+    df["deaths_enemy_side"] = np.where(df["win"] == 1, 0.3, 0.9) + rng.normal(0, 0.01, len(df))
+    assert coaching.death_breakdown(df, None)["top"] == "deaths_enemy_side"
