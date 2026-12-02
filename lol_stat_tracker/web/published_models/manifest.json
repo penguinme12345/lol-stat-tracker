@@ -1,0 +1,1113 @@
+{
+ "models": [
+  {
+   "name": "win_probability",
+   "feature_version": 1,
+   "n_games": 597,
+   "trained_at": "2026-12-02T05:18:03.859491",
+   "file": "win_probability.bin",
+   "sha256": "85a4bdaea50d1a78af9f6c34abbcc04bc3b3f56086d0215fae11ec80ff2816e5",
+   "metrics": {
+    "state_version": 1,
+    "games": 597,
+    "frames": 17656,
+    "method": "5-fold cross-validation grouped by game",
+    "model": "boosted",
+    "metrics": {
+     "roc_auc": {
+      "value": 0.7869770939686068,
+      "low": 0.7818803561659636,
+      "high": 0.7924254203345625
+     },
+     "accuracy": {
+      "value": 0.7023108291798822,
+      "low": 0.6969811961939284,
+      "high": 0.7077537381060263
+     },
+     "brier": {
+      "value": 0.18728663164984655,
+      "low": 0.1850978439566131,
+      "high": 0.18953462353316858
+     },
+     "log_loss": {
+      "value": 0.5517269375737387,
+      "low": 0.5459871081076969,
+      "high": 0.5576565929181656
+     }
+    },
+    "baseline": {
+     "roc_auc": {
+      "value": 0.7771771752096994,
+      "low": 0.7720637017323158,
+      "high": 0.7824373974791813
+     },
+     "accuracy": {
+      "value": 0.6956841866787494,
+      "low": 0.6904706615314906,
+      "high": 0.7015858631626642
+     },
+     "brier": {
+      "value": 0.1916786575743958,
+      "low": 0.1897287575858046,
+      "high": 0.19348953233166274
+     },
+     "log_loss": {
+      "value": 0.5602631251508636,
+      "low": 0.5555618888495656,
+      "high": 0.5648309259383081
+     }
+    },
+    "calibration": [
+     {
+      "low": 0.0,
+      "high": 0.1,
+      "predicted": 0.04498780014593027,
+      "actual": 0.04375396322130628,
+      "count": 1577
+     },
+     {
+      "low": 0.1,
+      "high": 0.2,
+      "predicted": 0.1516710947852264,
+      "actual": 0.16875981161695447,
+      "count": 1274
+     },
+     {
+      "low": 0.2,
+      "high": 0.30000000000000004,
+      "predicted": 0.25103601538457027,
+      "actual": 0.2551466001247661,
+      "count": 1603
+     },
+     {
+      "low": 0.30000000000000004,
+      "high": 0.4,
+      "predicted": 0.35249040359830874,
+      "actual": 0.35178286322511976,
+      "count": 1879
+     },
+     {
+      "low": 0.4,
+      "high": 0.5,
+      "predicted": 0.45377746455459944,
+      "actual": 0.45018007202881155,
+      "count": 2499
+     },
+     {
+      "low": 0.5,
+      "high": 0.6000000000000001,
+      "predicted": 0.5410628110102913,
+      "actual": 0.5300586510263929,
+      "count": 2728
+     },
+     {
+      "low": 0.6000000000000001,
+      "high": 0.7000000000000001,
+      "predicted": 0.6459389160284525,
+      "actual": 0.616156282998944,
+      "count": 1894
+     },
+     {
+      "low": 0.7000000000000001,
+      "high": 0.8,
+      "predicted": 0.7496870237524282,
+      "actual": 0.7016861219195849,
+      "count": 1542
+     },
+     {
+      "low": 0.8,
+      "high": 0.9,
+      "predicted": 0.8468876442502359,
+      "actual": 0.826302729528536,
+      "count": 1209
+     },
+     {
+      "low": 0.9,
+      "high": 1.0,
+      "predicted": 0.9552055999497329,
+      "actual": 0.9324603721571331,
+      "count": 1451
+     }
+    ],
+    "calibration_error": 0.014667021926895073,
+    "late_game_auc": {
+     "value": 0.852499914097219,
+     "low": 0.8474304135408095,
+     "high": 0.8597503840440427
+    },
+    "cached_games": 597
+   }
+  },
+  {
+   "name": "population_win",
+   "feature_version": 1,
+   "n_games": 5970,
+   "trained_at": "2026-12-02T05:18:14.313317",
+   "file": "population_win.bin",
+   "sha256": "1a4a56cc6c0a4fa75510efdb2df90217c4ed20730a1ca3db356dc6905fcb687f",
+   "metrics": {
+    "version": 1,
+    "roles": {
+     "TOP": {
+      "rows": 1194,
+      "games": 597,
+      "trained": true,
+      "metrics": {
+       "roc_auc": {
+        "value": 0.9649896607549192,
+        "low": 0.9576723582735542,
+        "high": 0.9724534238175847
+       },
+       "accuracy": {
+        "value": 0.9011725293132329,
+        "low": 0.8860971524288107,
+        "high": 0.914572864321608
+       },
+       "brier": {
+        "value": 0.0728970320863265,
+        "low": 0.0634484179396464,
+        "high": 0.08139171514717365
+       },
+       "log_loss": {
+        "value": 0.23935158404768517,
+        "low": 0.21245888846463146,
+        "high": 0.2644448358767447
+       }
+      },
+      "baseline": {
+       "roc_auc": {
+        "value": 0.6460499033413859,
+        "low": 0.6218227444379146,
+        "high": 0.6713252981822619
+       },
+       "accuracy": {
+        "value": 0.6013400335008375,
+        "low": 0.5795226130653266,
+        "high": 0.6265075376884423
+       },
+       "brier": {
+        "value": 0.23291875791944358,
+        "low": 0.22760226107609613,
+        "high": 0.23845225637047562
+       },
+       "log_loss": {
+        "value": 0.6573681130555435,
+        "low": 0.6457934669560069,
+        "high": 0.6687768887064125
+       }
+      },
+      "beats_baseline": true,
+      "calibration": [
+       {
+        "low": 0.0,
+        "high": 0.1,
+        "predicted": 0.02031971377826138,
+        "actual": 0.019138755980861243,
+        "count": 418
+       },
+       {
+        "low": 0.1,
+        "high": 0.2,
+        "predicted": 0.14809579117542912,
+        "actual": 0.2,
+        "count": 65
+       },
+       {
+        "low": 0.2,
+        "high": 0.30000000000000004,
+        "predicted": 0.24707354346403737,
+        "actual": 0.30434782608695654,
+        "count": 46
+       },
+       {
+        "low": 0.30000000000000004,
+        "high": 0.4,
+        "predicted": 0.3547311244731843,
+        "actual": 0.3333333333333333,
+        "count": 33
+       },
+       {
+        "low": 0.4,
+        "high": 0.5,
+        "predicted": 0.4528370181689073,
+        "actual": 0.3548387096774194,
+        "count": 31
+       },
+       {
+        "low": 0.5,
+        "high": 0.6000000000000001,
+        "predicted": 0.5511430115483789,
+        "actual": 0.4411764705882353,
+        "count": 34
+       },
+       {
+        "low": 0.6000000000000001,
+        "high": 0.7000000000000001,
+        "predicted": 0.647759117874825,
+        "actual": 0.7241379310344828,
+        "count": 29
+       },
+       {
+        "low": 0.7000000000000001,
+        "high": 0.8,
+        "predicted": 0.748303982857712,
+        "actual": 0.7916666666666666,
+        "count": 48
+       },
+       {
+        "low": 0.8,
+        "high": 0.9,
+        "predicted": 0.8573448518324364,
+        "actual": 0.8472222222222222,
+        "count": 72
+       },
+       {
+        "low": 0.9,
+        "high": 1.0,
+        "predicted": 0.9759192835984698,
+        "actual": 0.9688995215311005,
+        "count": 418
+       }
+      ],
+      "calibration_error": 0.018378938255960153,
+      "drivers": [
+       {
+        "feature": "gold_share",
+        "importance": 0.06587422904900168
+       },
+       {
+        "feature": "gold_per_min",
+        "importance": 0.048834467655394856
+       },
+       {
+        "feature": "farming_discipline_index",
+        "importance": 0.02308026626269504
+       },
+       {
+        "feature": "kda",
+        "importance": 0.013212854389328253
+       },
+       {
+        "feature": "late_game_deaths_post20",
+        "importance": 0.010187038144525394
+       },
+       {
+        "feature": "turret_participation_rate",
+        "importance": 0.009884824487018253
+       },
+       {
+        "feature": "kill_share",
+        "importance": 0.007173575197963661
+       },
+       {
+        "feature": "assists",
+        "importance": 0.005839427435861085
+       },
+       {
+        "feature": "kills_near_enemy_turret",
+        "importance": 0.004466641529314294
+       },
+       {
+        "feature": "death_rate_after_15",
+        "importance": 0.004267076121309241
+       },
+       {
+        "feature": "aggression_index",
+        "importance": 0.003616680663833985
+       },
+       {
+        "feature": "kill_participation",
+        "importance": 0.0034033056306091714
+       },
+       {
+        "feature": "time_to_first_tower_min",
+        "importance": 0.003066409975785396
+       },
+       {
+        "feature": "xp_15",
+        "importance": 0.002650128860984438
+       },
+       {
+        "feature": "objective_discipline_index",
+        "importance": 0.0013898991027799512
+       }
+      ]
+     },
+     "JUNGLE": {
+      "rows": 1194,
+      "games": 597,
+      "trained": true,
+      "metrics": {
+       "roc_auc": {
+        "value": 0.9744030032911627,
+        "low": 0.9687150290913705,
+        "high": 0.9797719993217278
+       },
+       "accuracy": {
+        "value": 0.9078726968174204,
+        "low": 0.894430485762144,
+        "high": 0.9204355108877722
+       },
+       "brier": {
+        "value": 0.06394532528766995,
+        "low": 0.05649994906465301,
+        "high": 0.0719985095501467
+       },
+       "log_loss": {
+        "value": 0.2088562421635365,
+        "low": 0.18411133743651814,
+        "high": 0.23434670355772488
+       }
+      },
+      "baseline": {
+       "roc_auc": {
+        "value": 0.6673821368147269,
+        "low": 0.6425378631217346,
+        "high": 0.6904282802048317
+       },
+       "accuracy": {
+        "value": 0.6231155778894473,
+        "low": 0.6004606365159129,
+        "high": 0.6482412060301508
+       },
+       "brier": {
+        "value": 0.22852559351078458,
+        "low": 0.22277219002557325,
+        "high": 0.23479105790728608
+       },
+       "log_loss": {
+        "value": 0.6485212393053228,
+        "low": 0.6357647172523619,
+        "high": 0.6619401842062176
+       }
+      },
+      "beats_baseline": true,
+      "calibration": [
+       {
+        "low": 0.0,
+        "high": 0.1,
+        "predicted": 0.01566535320507803,
+        "actual": 0.023965141612200435,
+        "count": 459
+       },
+       {
+        "low": 0.1,
+        "high": 0.2,
+        "predicted": 0.13978527217875805,
+        "actual": 0.18,
+        "count": 50
+       },
+       {
+        "low": 0.2,
+        "high": 0.30000000000000004,
+        "predicted": 0.2393580573848451,
+        "actual": 0.2857142857142857,
+        "count": 35
+       },
+       {
+        "low": 0.30000000000000004,
+        "high": 0.4,
+        "predicted": 0.3462526819881683,
+        "actual": 0.3076923076923077,
+        "count": 26
+       },
+       {
+        "low": 0.4,
+        "high": 0.5,
+        "predicted": 0.4528176487194842,
+        "actual": 0.6,
+        "count": 35
+       },
+       {
+        "low": 0.5,
+        "high": 0.6000000000000001,
+        "predicted": 0.5414008057558992,
+        "actual": 0.34782608695652173,
+        "count": 23
+       },
+       {
+        "low": 0.6000000000000001,
+        "high": 0.7000000000000001,
+        "predicted": 0.6578080756647559,
+        "actual": 0.7,
+        "count": 30
+       },
+       {
+        "low": 0.7000000000000001,
+        "high": 0.8,
+        "predicted": 0.7450245988481458,
+        "actual": 0.8888888888888888,
+        "count": 36
+       },
+       {
+        "low": 0.8,
+        "high": 0.9,
+        "predicted": 0.8581712293027925,
+        "actual": 0.7777777777777778,
+        "count": 45
+       },
+       {
+        "low": 0.9,
+        "high": 1.0,
+        "predicted": 0.9855047083597117,
+        "actual": 0.9714285714285714,
+        "count": 455
+       }
+      ],
+      "calibration_error": 0.028908038202827793,
+      "drivers": [
+       {
+        "feature": "gold_share",
+        "importance": 0.0522206491240401
+       },
+       {
+        "feature": "kda",
+        "importance": 0.02899367775831734
+       },
+       {
+        "feature": "gold_per_min",
+        "importance": 0.02381541916852025
+       },
+       {
+        "feature": "late_game_deaths_post20",
+        "importance": 0.012173325886978975
+       },
+       {
+        "feature": "farming_discipline_index",
+        "importance": 0.007739826258466448
+       },
+       {
+        "feature": "kill_participation",
+        "importance": 0.007704737765133751
+       },
+       {
+        "feature": "turret_participation_rate",
+        "importance": 0.00673393453656243
+       },
+       {
+        "feature": "objective_discipline_index",
+        "importance": 0.0036415637427034894
+       },
+       {
+        "feature": "assists",
+        "importance": 0.002355566306603281
+       },
+       {
+        "feature": "gold_10",
+        "importance": 0.0018998144148365814
+       },
+       {
+        "feature": "damage_per_gold",
+        "importance": 0.001886233486846453
+       },
+       {
+        "feature": "aggression_index",
+        "importance": 0.0018385956870106829
+       },
+       {
+        "feature": "kill_share",
+        "importance": 0.0017780605611543918
+       },
+       {
+        "feature": "time_to_first_tower_min",
+        "importance": 0.0016798902650750486
+       },
+       {
+        "feature": "xp_15",
+        "importance": 0.0015989595633261744
+       }
+      ]
+     },
+     "MIDDLE": {
+      "rows": 1194,
+      "games": 597,
+      "trained": true,
+      "metrics": {
+       "roc_auc": {
+        "value": 0.9571643813708408,
+        "low": 0.9497548570567319,
+        "high": 0.965654902968912
+       },
+       "accuracy": {
+        "value": 0.8777219430485762,
+        "low": 0.8617671691792295,
+        "high": 0.8928391959798996
+       },
+       "brier": {
+        "value": 0.08574193125666714,
+        "low": 0.07605551567964136,
+        "high": 0.09461060617672773
+       },
+       "log_loss": {
+        "value": 0.2698178518491673,
+        "low": 0.23993024001727653,
+        "high": 0.2979281009795085
+       }
+      },
+      "baseline": {
+       "roc_auc": {
+        "value": 0.6257529972587673,
+        "low": 0.5967816194904816,
+        "high": 0.650934368954114
+       },
+       "accuracy": {
+        "value": 0.5812395309882747,
+        "low": 0.5593383584589615,
+        "high": 0.6064070351758795
+       },
+       "brier": {
+        "value": 0.23660319763915608,
+        "low": 0.23165278503909909,
+        "high": 0.24192993225558296
+       },
+       "log_loss": {
+        "value": 0.6650565690712683,
+        "low": 0.6549237815982174,
+        "high": 0.676365306225836
+       }
+      },
+      "beats_baseline": true,
+      "calibration": [
+       {
+        "low": 0.0,
+        "high": 0.1,
+        "predicted": 0.02236594268415258,
+        "actual": 0.034722222222222224,
+        "count": 432
+       },
+       {
+        "low": 0.1,
+        "high": 0.2,
+        "predicted": 0.14126209449949867,
+        "actual": 0.23529411764705882,
+        "count": 51
+       },
+       {
+        "low": 0.2,
+        "high": 0.30000000000000004,
+        "predicted": 0.2413369755778974,
+        "actual": 0.2,
+        "count": 30
+       },
+       {
+        "low": 0.30000000000000004,
+        "high": 0.4,
+        "predicted": 0.34323668581424993,
+        "actual": 0.5757575757575758,
+        "count": 33
+       },
+       {
+        "low": 0.4,
+        "high": 0.5,
+        "predicted": 0.4498490742656982,
+        "actual": 0.3783783783783784,
+        "count": 37
+       },
+       {
+        "low": 0.5,
+        "high": 0.6000000000000001,
+        "predicted": 0.5492432874883776,
+        "actual": 0.4642857142857143,
+        "count": 28
+       },
+       {
+        "low": 0.6000000000000001,
+        "high": 0.7000000000000001,
+        "predicted": 0.6613350552494409,
+        "actual": 0.5952380952380952,
+        "count": 42
+       },
+       {
+        "low": 0.7000000000000001,
+        "high": 0.8,
+        "predicted": 0.7515299010381836,
+        "actual": 0.6666666666666666,
+        "count": 51
+       },
+       {
+        "low": 0.8,
+        "high": 0.9,
+        "predicted": 0.8578270004704971,
+        "actual": 0.7361111111111112,
+        "count": 72
+       },
+       {
+        "low": 0.9,
+        "high": 1.0,
+        "predicted": 0.9765346134613339,
+        "actual": 0.9712918660287081,
+        "count": 418
+       }
+      ],
+      "calibration_error": 0.03528407211732075,
+      "drivers": [
+       {
+        "feature": "gold_share",
+        "importance": 0.07568939620402977
+       },
+       {
+        "feature": "gold_per_min",
+        "importance": 0.02636817097471829
+       },
+       {
+        "feature": "late_game_deaths_post20",
+        "importance": 0.01209404622471708
+       },
+       {
+        "feature": "farming_discipline_index",
+        "importance": 0.011154454534954845
+       },
+       {
+        "feature": "kda",
+        "importance": 0.009691508136505732
+       },
+       {
+        "feature": "kill_participation",
+        "importance": 0.008238560713599234
+       },
+       {
+        "feature": "turret_participation_rate",
+        "importance": 0.0037943706361057844
+       },
+       {
+        "feature": "time_to_first_tower_min",
+        "importance": 0.0032599773950724095
+       },
+       {
+        "feature": "kills_near_enemy_turret",
+        "importance": 0.002635843578972813
+       },
+       {
+        "feature": "gold_earned",
+        "importance": 0.0020074047585231514
+       },
+       {
+        "feature": "gold_diff_5",
+        "importance": 0.001945264630527327
+       },
+       {
+        "feature": "gold_15",
+        "importance": 0.0013575408111447945
+       },
+       {
+        "feature": "assists",
+        "importance": 0.0011610797177225227
+       },
+       {
+        "feature": "first_death_time_min",
+        "importance": 0.0011164008376759599
+       },
+       {
+        "feature": "vision_control_ratio",
+        "importance": 0.0010134711379050088
+       }
+      ]
+     },
+     "BOTTOM": {
+      "rows": 1194,
+      "games": 597,
+      "trained": true,
+      "metrics": {
+       "roc_auc": {
+        "value": 0.9611457623123996,
+        "low": 0.9527268525934695,
+        "high": 0.9694953803946177
+       },
+       "accuracy": {
+        "value": 0.8944723618090452,
+        "low": 0.8810301507537688,
+        "high": 0.9103852596314908
+       },
+       "brier": {
+        "value": 0.07883414008553087,
+        "low": 0.06856941532038402,
+        "high": 0.0883008518217764
+       },
+       "log_loss": {
+        "value": 0.25609092002283435,
+        "low": 0.22717012367483455,
+        "high": 0.28481171387460275
+       }
+      },
+      "baseline": {
+       "roc_auc": {
+        "value": 0.6263478194995076,
+        "low": 0.6081789663025073,
+        "high": 0.6501081582959339
+       },
+       "accuracy": {
+        "value": 0.5896147403685092,
+        "low": 0.5684673366834171,
+        "high": 0.6105946398659967
+       },
+       "brier": {
+        "value": 0.2374596970441918,
+        "low": 0.23262905468075906,
+        "high": 0.24113862538027717
+       },
+       "log_loss": {
+        "value": 0.6673665662553527,
+        "low": 0.6570196660746778,
+        "high": 0.6754459335108322
+       }
+      },
+      "beats_baseline": true,
+      "calibration": [
+       {
+        "low": 0.0,
+        "high": 0.1,
+        "predicted": 0.022887802004281435,
+        "actual": 0.029953917050691243,
+        "count": 434
+       },
+       {
+        "low": 0.1,
+        "high": 0.2,
+        "predicted": 0.13833251985066194,
+        "actual": 0.21666666666666667,
+        "count": 60
+       },
+       {
+        "low": 0.2,
+        "high": 0.30000000000000004,
+        "predicted": 0.24597757408564813,
+        "actual": 0.26666666666666666,
+        "count": 30
+       },
+       {
+        "low": 0.30000000000000004,
+        "high": 0.4,
+        "predicted": 0.3451962264424436,
+        "actual": 0.41935483870967744,
+        "count": 31
+       },
+       {
+        "low": 0.4,
+        "high": 0.5,
+        "predicted": 0.43726822770670776,
+        "actual": 0.3611111111111111,
+        "count": 36
+       },
+       {
+        "low": 0.5,
+        "high": 0.6000000000000001,
+        "predicted": 0.5448496289918091,
+        "actual": 0.5806451612903226,
+        "count": 31
+       },
+       {
+        "low": 0.6000000000000001,
+        "high": 0.7000000000000001,
+        "predicted": 0.6614454358740729,
+        "actual": 0.6666666666666666,
+        "count": 36
+       },
+       {
+        "low": 0.7000000000000001,
+        "high": 0.8,
+        "predicted": 0.7464730885691196,
+        "actual": 0.6666666666666666,
+        "count": 42
+       },
+       {
+        "low": 0.8,
+        "high": 0.9,
+        "predicted": 0.8572530828497078,
+        "actual": 0.8507462686567164,
+        "count": 67
+       },
+       {
+        "low": 0.9,
+        "high": 1.0,
+        "predicted": 0.9775963268527386,
+        "actual": 0.9601873536299765,
+        "count": 427
+       }
+      ],
+      "calibration_error": 0.021731216365995436,
+      "drivers": [
+       {
+        "feature": "gold_share",
+        "importance": 0.06694869477408501
+       },
+       {
+        "feature": "gold_per_min",
+        "importance": 0.024892732625021483
+       },
+       {
+        "feature": "kda",
+        "importance": 0.012984869776903475
+       },
+       {
+        "feature": "late_game_deaths_post20",
+        "importance": 0.012836156828978562
+       },
+       {
+        "feature": "turret_participation_rate",
+        "importance": 0.006898436941538724
+       },
+       {
+        "feature": "kill_participation",
+        "importance": 0.006657831596961955
+       },
+       {
+        "feature": "aggression_index",
+        "importance": 0.005671188215568077
+       },
+       {
+        "feature": "time_to_first_tower_min",
+        "importance": 0.004771017445004397
+       },
+       {
+        "feature": "death_rate_after_15",
+        "importance": 0.003952673050635611
+       },
+       {
+        "feature": "farming_discipline_index",
+        "importance": 0.002638507547373492
+       },
+       {
+        "feature": "deaths_before_15",
+        "importance": 0.002330529241997767
+       },
+       {
+        "feature": "xp_15",
+        "importance": 0.0022224659774456104
+       },
+       {
+        "feature": "gold_15",
+        "importance": 0.00220886326894279
+       },
+       {
+        "feature": "assists",
+        "importance": 0.0019038104476509846
+       },
+       {
+        "feature": "cs_total",
+        "importance": 0.0016399536801729175
+       }
+      ]
+     },
+     "UTILITY": {
+      "rows": 1194,
+      "games": 597,
+      "trained": true,
+      "metrics": {
+       "roc_auc": {
+        "value": 0.9566284802011172,
+        "low": 0.9484195748423891,
+        "high": 0.9651927888006144
+       },
+       "accuracy": {
+        "value": 0.8911222780569514,
+        "low": 0.8760050251256282,
+        "high": 0.9045226130653267
+       },
+       "brier": {
+        "value": 0.08459644331345448,
+        "low": 0.07481701085899957,
+        "high": 0.09450305305604095
+       },
+       "log_loss": {
+        "value": 0.27307654631743566,
+        "low": 0.2425072555344745,
+        "high": 0.30328069438269795
+       }
+      },
+      "baseline": {
+       "roc_auc": {
+        "value": 0.646611056398688,
+        "low": 0.6197329212522961,
+        "high": 0.6731706498962877
+       },
+       "accuracy": {
+        "value": 0.5996649916247906,
+        "low": 0.5770100502512563,
+        "high": 0.6223618090452261
+       },
+       "brier": {
+        "value": 0.23295683696706304,
+        "low": 0.2267767630100772,
+        "high": 0.23940046384406552
+       },
+       "log_loss": {
+        "value": 0.6574442308340481,
+        "low": 0.6446035605505491,
+        "high": 0.671026584992528
+       }
+      },
+      "beats_baseline": true,
+      "calibration": [
+       {
+        "low": 0.0,
+        "high": 0.1,
+        "predicted": 0.021969442502330974,
+        "actual": 0.041379310344827586,
+        "count": 435
+       },
+       {
+        "low": 0.1,
+        "high": 0.2,
+        "predicted": 0.13963782869377012,
+        "actual": 0.17647058823529413,
+        "count": 68
+       },
+       {
+        "low": 0.2,
+        "high": 0.30000000000000004,
+        "predicted": 0.2491379231631461,
+        "actual": 0.3055555555555556,
+        "count": 36
+       },
+       {
+        "low": 0.30000000000000004,
+        "high": 0.4,
+        "predicted": 0.36135294486496516,
+        "actual": 0.2692307692307692,
+        "count": 26
+       },
+       {
+        "low": 0.4,
+        "high": 0.5,
+        "predicted": 0.45683932881735734,
+        "actual": 0.55,
+        "count": 20
+       },
+       {
+        "low": 0.5,
+        "high": 0.6000000000000001,
+        "predicted": 0.5599831130278702,
+        "actual": 0.7435897435897436,
+        "count": 39
+       },
+       {
+        "low": 0.6000000000000001,
+        "high": 0.7000000000000001,
+        "predicted": 0.65949144725387,
+        "actual": 0.6486486486486487,
+        "count": 37
+       },
+       {
+        "low": 0.7000000000000001,
+        "high": 0.8,
+        "predicted": 0.759415124110015,
+        "actual": 0.6818181818181818,
+        "count": 44
+       },
+       {
+        "low": 0.8,
+        "high": 0.9,
+        "predicted": 0.8579379726312929,
+        "actual": 0.765625,
+        "count": 64
+       },
+       {
+        "low": 0.9,
+        "high": 1.0,
+        "predicted": 0.9779405871970807,
+        "actual": 0.9552941176470588,
+        "count": 425
+       }
+      ],
+      "calibration_error": 0.036638385531731384,
+      "drivers": [
+       {
+        "feature": "gold_share",
+        "importance": 0.06600035180218483
+       },
+       {
+        "feature": "gold_per_min",
+        "importance": 0.039754559905609395
+       },
+       {
+        "feature": "farming_discipline_index",
+        "importance": 0.027178885137938293
+       },
+       {
+        "feature": "kill_participation",
+        "importance": 0.008395127735171419
+       },
+       {
+        "feature": "kda",
+        "importance": 0.007405331064450619
+       },
+       {
+        "feature": "death_rate_after_15",
+        "importance": 0.004320341631539929
+       },
+       {
+        "feature": "aggression_index",
+        "importance": 0.003722468644705476
+       },
+       {
+        "feature": "time_to_first_tower_min",
+        "importance": 0.0036877931748403245
+       },
+       {
+        "feature": "late_game_deaths_post20",
+        "importance": 0.0036253344156159037
+       },
+       {
+        "feature": "gold_15",
+        "importance": 0.003294139529742314
+       },
+       {
+        "feature": "first_death_time_min",
+        "importance": 0.0022438670646645897
+       },
+       {
+        "feature": "xp_diff_10",
+        "importance": 0.0016040822187062334
+       },
+       {
+        "feature": "gold_5",
+        "importance": 0.001230114282848048
+       },
+       {
+        "feature": "gold_10",
+        "importance": 0.0010645582551211674
+       },
+       {
+        "feature": "xp_10",
+        "importance": 0.0008007385268059206
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "population_benchmarks",
+   "feature_version": 1,
+   "n_games": 5970,
+   "trained_at": "2026-12-02T05:18:04.458896",
+   "file": "population_benchmarks.bin",
+   "sha256": "b396fd23bbb7fcc551e95f75832209d22b374c4e7415e8aaef9fcd74ae9c1546",
+   "metrics": {
+    "buckets": {
+     "TOP:ALL": 1194,
+     "TOP:EMERALD": 238,
+     "TOP:GRANDMASTER": 488,
+     "TOP:SILVER": 468,
+     "JUNGLE:ALL": 1194,
+     "JUNGLE:EMERALD": 238,
+     "JUNGLE:GRANDMASTER": 488,
+     "JUNGLE:SILVER": 468,
+     "MIDDLE:ALL": 1194,
+     "MIDDLE:EMERALD": 238,
+     "MIDDLE:GRANDMASTER": 488,
+     "MIDDLE:SILVER": 468,
+     "BOTTOM:ALL": 1194,
+     "BOTTOM:EMERALD": 238,
+     "BOTTOM:GRANDMASTER": 488,
+     "BOTTOM:SILVER": 468,
+     "UTILITY:ALL": 1194,
+     "UTILITY:EMERALD": 238,
+     "UTILITY:GRANDMASTER": 488,
+     "UTILITY:SILVER": 468
+    },
+    "stored_rows": 5970
+   }
+  }
+ ]
+}
