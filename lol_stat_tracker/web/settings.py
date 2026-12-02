@@ -54,6 +54,11 @@ class Settings:
     # Population models train once this many player-games (ten per game) are stored.
     population_min_rows: int = field(default_factory=lambda: _int("POPULATION_MIN_ROWS", 3000))
     population_max_rows: int = field(default_factory=lambda: _int("POPULATION_MAX_ROWS", 200000))
+    # Optional AI write-up of a player's coaching, off unless AI_WRITEUP=1 and ANTHROPIC_API_KEY are both set.
+    ai_writeup: bool = field(default_factory=lambda: os.getenv("AI_WRITEUP", "0").strip() in {"1", "true", "yes"})
+    ai_writeup_model: str = field(default_factory=lambda: os.getenv("AI_WRITEUP_MODEL", "claude-opus-5-5").strip())
+    # Site-wide cap on new write-ups per day (each one is a paid API call); cached ones don't count.
+    ai_writeups_per_day: int = field(default_factory=lambda: _int("AI_WRITEUPS_PER_DAY", 200))
     allowed_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip())
     )

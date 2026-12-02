@@ -1,10 +1,10 @@
-import { Info, TrendingDown, TrendingUp, Minus } from "lucide-react";
+import { Info, Minus, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import { FocusChart } from "../components/FocusChart";
 import { RankComparison } from "../components/RankComparison";
 import { Badge, Card, EmptyState, ErrorState, ProgressBar, ResultChip, Skeleton, cx } from "../components/ui";
 import type { Coaching as CoachingData } from "../lib/api";
 import { statValue } from "../lib/format";
-import { useReport } from "../lib/queries";
+import { useReport, useWriteup } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
 export function Coaching() {
@@ -32,6 +32,15 @@ export function Coaching() {
       <Card>
         <p className="text-base leading-relaxed">{coaching.summary}</p>
       </Card>
+
+      {(report.data.writeup_enabled || report.data.report.writeup) && (
+        // Keyed by report so a note asked for before a sync never shows next to the new numbers.
+        <WriteupCard
+          key={String(report.data.generated_at)}
+          puuid={player.puuid}
+          stored={report.data.report.writeup?.text ?? null}
+        />
+      )}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <FocusCard focus={coaching.focus} />
@@ -208,6 +217,51 @@ function ModelCard({ coaching, games }: { coaching: CoachingData; games: number 
           </div>
         </div>
       </div>
+    </Card>
+  );
+}
+
+function WriteupCard({ puuid, stored }: { puuid: string; stored: string | null }) {
+  const writeup = useWriteup(puuid);
+  const text = stored ?? writeup.data?.text ?? null;
+  return (
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          <Sparkles className="size-4 text-gold" aria-hidden /> Coach's note
+        </span>
+      }
+    >
+      {text ? (
+        <>
+          <div className="space-y-3 text-sm leading-relaxed">
+            {text.split(/\n\s*\n/).map((p, i) => (
+              <p key={i}>{p}</p>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted">
+            Written by AI from the numbers on this page only. If it ever disagrees with them, trust the numbers.
+          </p>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => writeup.mutate()}
+            disabled={writeup.isPending}
+            className="rounded-lg border border-gold/50 bg-gold/10 px-3 py-1.5 text-sm font-medium text-gold-soft hover:bg-gold/20 disabled:opacity-60"
+          >
+            {writeup.isPending ? "Writing…" : "Write it up for me"}
+          </button>
+          <span className="text-sm text-muted">
+            {writeup.isError
+              ? writeup.error instanceof Error
+                ? writeup.error.message
+                : "Something went wrong."
+              : "A short note in plain words, written by AI from the numbers below."}
+          </span>
+        </div>
+      )}
     </Card>
   );
 }

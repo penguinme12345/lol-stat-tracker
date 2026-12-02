@@ -26,10 +26,10 @@ from lol_stat_tracker.riot_client import (
     RiotClient,
     _parse_rate_limits,
 )
-from lol_stat_tracker.web import service
+from lol_stat_tracker.web import service, writeup
 from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
-from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob
+from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob, utcnow
 from lol_stat_tracker.web.settings import Settings, get_settings
 from lol_stat_tracker.web.worker import SyncWorker
 
@@ -55,7 +55,10 @@ class LookupRequest(BaseModel):
 class IpRateLimiter:
     """Small in-memory sliding window per client IP, for abuse protection on endpoints that cost Riot calls."""
 
-    def __init__(self, limit: int, window_seconds: float = 60.0) -> None:
+    def __init__(
+        self, limit: int, window_seconds: float = 60.0, message: str = "Too many lookups. Wait a minute and try again."
+    ) -> None:
+        self.message = message
         self.limit = limit
         self.window = window_seconds
         self._hits: dict[str, deque[float]] = defaultdict(deque)
@@ -73,7 +76,7 @@ class IpRateLimiter:
                 retry = int(self.window - (now - hits[0])) + 1
                 raise HTTPException(
                     status_code=429,
-                    detail="Too many lookups. Wait a minute and try again.",
+                    detail=self.message,
                     headers={"Retry-After": str(retry)},
                 )
             hits.append(now)
@@ -115,6 +118,7 @@ def create_app(
     client_factory: service.ClientFactory | None = None,
     start_worker: bool | None = None,
     ui_dir: Path | None = None,
+    writer: writeup.Writer | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     db = db or Database(settings.database_url)
@@ -131,6 +135,8 @@ def create_app(
     )
     run_worker = settings.run_worker if start_worker is None else start_worker
     lookup_limiter = IpRateLimiter(settings.lookups_per_ip_per_minute)
+    writer = writer or writeup.default_writer(settings.ai_writeup, settings.ai_writeup_model)
+    writeup_limiter = IpRateLimiter(3, message="Too many write-ups. Wait a minute and try again.")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -279,7 +285,46 @@ def create_app(
                 "games_analyzed": report.games_analyzed,
                 "generated_at": report.generated_at,
                 "report": report.report,
+                "writeup_enabled": writer is not None and bool((report.report or {}).get("coaching")),
             }
+
+    @app.post("/api/players/{puuid}/writeup")
+    def make_writeup(puuid: str, request: Request) -> dict[str, Any]:
+        """The AI write-up for the player's current report: the stored one, or a new one if there's none yet."""
+        if writer is None:
+            raise HTTPException(status_code=404, detail="Write-ups aren't turned on for this site.")
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            report = session.get(PlayerReport, puuid)
+            stored = ((report.report or {}).get("writeup") if report else None) or None
+            if stored:
+                return {**stored, "cached": True}
+            given = writeup.facts(report.report or {}, report.games_analyzed) if report else None
+            if given is None:
+                raise HTTPException(status_code=404, detail="There's no coaching to write up yet.")
+            generated_at = report.generated_at
+        writeup_limiter.check(client_ip(request))
+        if not writeup.claim(db, puuid):
+            raise HTTPException(status_code=409, detail="Your note is already being written. Try again in a moment.")
+        try:
+            if not writeup.reserve_daily_slot(db, settings.ai_writeups_per_day):
+                raise HTTPException(status_code=503, detail="Today's write-ups are used up. Try again tomorrow.")
+            try:
+                text = writer.write(given)
+            except writeup.WriteupUnavailable as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            result = {"text": text, "model": writer.model, "written_at": utcnow().isoformat()}
+            with db.session() as session:
+                report = session.get(PlayerReport, puuid)
+                # A sync replaced the report while the note was being written: it describes old numbers.
+                if report is None or report.generated_at != generated_at:
+                    raise HTTPException(
+                        status_code=409, detail="Your games were just updated. Ask again for a note on the new numbers."
+                    )
+                report.report = {**(report.report or {}), "writeup": result}
+        finally:
+            writeup.release(db, puuid)
+        return {**result, "cached": False}
 
     _mount_ui(app, ui_dir or UI_DIR)
     return app

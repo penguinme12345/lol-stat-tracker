@@ -166,8 +166,16 @@ export interface WinState {
   snowball_strength: number;
 }
 
+export interface Writeup {
+  text: string;
+  model: string;
+  written_at: string;
+}
+
 export interface ReportResponse {
   status: "ready" | "insufficient_games";
+  /** The site has the optional AI write-up turned on and this report has coaching to write about. */
+  writeup_enabled?: boolean;
   games_analyzed: number;
   generated_at: string;
   report: {
@@ -175,6 +183,7 @@ export interface ReportResponse {
     population?: PopulationComparison | null;
     games_needed?: number;
     coaching?: Coaching | null;
+    writeup?: Writeup | null;
     weekly?: { win_state: WinState; leaks: string[] } | null;
     model_metrics?: { num_matches: number; accuracy: number; roc_auc: number | null };
   };
@@ -320,6 +329,7 @@ export const api = {
     request<{ player: Player }>(`/api/lookup/${encodeURIComponent(server)}/${encodeURIComponent(slug)}`),
   player: (puuid: string) => request<{ player: Player; job: Job | null }>(`/api/players/${puuid}`),
   refresh: (puuid: string) => request<{ job: Job }>(`/api/players/${puuid}/refresh`, { method: "POST" }),
+  writeup: (puuid: string) => request<Writeup & { cached: boolean }>(`/api/players/${puuid}/writeup`, { method: "POST" }),
   job: (id: number) => request<Job>(`/api/jobs/${id}`),
   matches: (puuid: string, limit = 20) =>
     request<{ matches: MatchRow[] }>(`/api/players/${puuid}/matches?limit=${limit}`),
