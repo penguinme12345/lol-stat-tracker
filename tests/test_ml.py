@@ -370,3 +370,21 @@ def test_play_descriptions() -> None:
     assert detail == "You died in it."
     title, _ = winprob._describe_play([ev(0, "baron_diff", 100, "baron")], 100, False, False)
     assert title == "Your team took Baron"
+
+
+def test_respawned_player_is_not_blamed_for_a_later_play(trained) -> None:
+    _, model, _ = trained
+    participants, timeline = _hand_timeline()
+    # An early death 30s before an enemy dragon: at 4 minutes the death timer is long over.
+    early = {"type": "CHAMPION_KILL", "timestamp": 4 * 60_000, "killerId": 7, "victimId": 3}
+    dragon = {
+        "type": "ELITE_MONSTER_KILL",
+        "timestamp": 4 * 60_000 + 35_000,
+        "monsterType": "DRAGON",
+        "killerTeamId": 200,
+    }
+    timeline["info"]["frames"][4]["events"] = [early, dragon]
+    tp = winprob.turning_points(model, timeline, participants, team_id=100, participant_id=3)
+    play = next((p for p in tp["costly"] if p["minute"] == 4.58), None)
+    assert play is None or (play["dead_before"] is False and play["fault"] == "team")
+    assert winprob.respawn_ms(4 * 60_000) < 35_000 <= winprob.respawn_ms(25 * 60_000)

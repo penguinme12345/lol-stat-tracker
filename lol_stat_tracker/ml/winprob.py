@@ -387,8 +387,14 @@ def game_curve(
 PLAY_GAP_MS = 30_000
 # A play never runs longer than this, so a long skirmish late in the game doesn't swallow everything after it.
 PLAY_MAX_MS = 90_000
-# A death this long before a play still counts as part of it: you were dead while it happened.
-DEAD_FOR_MS = 40_000
+
+
+def respawn_ms(death_ms: int) -> int:
+    """Rough death timer at a game time: about 8s early on, growing to about a minute late (level and the
+    late-game timer both scale with the clock). Used to tell whether the player was still dead when a play began."""
+    return int(min(60_000, 6_000 + 0.0365 * death_ms))
+
+
 # Plays that moved the win chance less than this aren't worth explaining.
 MIN_SWING = 0.03
 # Two or more enemies and no teammate in the fight within this window: caught alone.
@@ -530,7 +536,7 @@ def turning_points(
             continue
         start, end = play[0].t_ms, play[-1].t_ms
         died_in = [e for e in play if e.kind == "kill" and e.victim == participant_id]
-        died_before = (not died_in) and any(0 < start - d.t_ms <= DEAD_FOR_MS for d in my_deaths)
+        died_before = (not died_in) and any(0 < start - d.t_ms <= respawn_ms(d.t_ms) for d in my_deaths)
         team_deaths = [e for e in play if e.kind == "kill" and e.victim in allies | {participant_id}]
         first_down = bool(died_in) and team_deaths[0].victim == participant_id
         alone = any(_caught_alone(d, kills, allies) for d in died_in)

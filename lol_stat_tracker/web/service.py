@@ -380,11 +380,11 @@ def queue_report(session: Session, puuid: str, queue: str) -> dict[str, Any] | N
         # Explanations are per match and already in the main report; don't store them twice.
         payload.pop("explanations", None)
         cached = {"status": status, "games_analyzed": int(len(df)), "report": _jsonable(payload)}
-        # Re-read: the report may have been replaced while this one was being built.
-        report = session.get(PlayerReport, puuid)
-        if report is not None:
-            current = report.report or {}
-            report.report = {**current, "by_queue": {**(current.get("by_queue") or {}), key: cached}}
+        # Re-read: a sync may have replaced the report while this one was being built.
+        # refresh(), not get(): get() would hand back the copy loaded above, not a newer committed one.
+        session.refresh(report)
+        current = report.report or {}
+        report.report = {**current, "by_queue": {**(current.get("by_queue") or {}), key: cached}}
     return cached
 
 
