@@ -105,6 +105,8 @@ export interface Intelligence {
   quests: { title: string; current: number; target: number; unit: string; completed: boolean }[];
   quest_progress: { completed: number; total: number };
   momentum: { label: string; reason: string };
+  evidence?: ModelEvidence;
+  model_claims_hidden?: boolean;
 }
 
 export interface WinState {
@@ -175,6 +177,54 @@ export interface MatchDetail {
   opponent_estimated: boolean;
   scoreboard: ScoreboardRow[];
   timeline: { series: TimelinePoint[]; events: TimelineEvent[]; has_opponent: boolean } | null;
+  win_probability: WinProbability;
+}
+
+export interface Interval {
+  value: number | null;
+  low: number | null;
+  high: number | null;
+}
+
+export interface KeyMoment {
+  minute: number;
+  type: string;
+  who: "you" | "team";
+  text: string;
+  win_prob_before: number;
+  /** Change in win chance caused by this event alone, -1..1. */
+  impact: number;
+}
+
+export type WinProbability =
+  | {
+      available: true;
+      series: { minute: number; win_prob: number }[];
+      moments: KeyMoment[];
+      your_events_total_impact: number | null;
+      model: {
+        games: number;
+        trained_at: string;
+        kind: string;
+        brier: Interval;
+        auc: Interval;
+        calibration_error: number;
+      };
+    }
+  | { available: false; games_cached?: number; games_needed?: number; reason?: string };
+
+export interface ModelEvidence {
+  reliability: "low" | "moderate" | "high";
+  reasons: string[];
+  games: number;
+  games_tested: number;
+  method: string | null;
+  model: string | null;
+  auc: Interval | null;
+  accuracy: Interval | null;
+  brier: Interval | null;
+  baseline_brier: Record<string, number | null>;
+  calibration: { low: number; high: number; predicted: number; actual: number; count: number }[];
 }
 
 export class ApiError extends Error {

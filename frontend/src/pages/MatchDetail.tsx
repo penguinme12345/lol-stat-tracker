@@ -1,8 +1,9 @@
 import { ArrowLeft } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { DiffChart, EventLegend } from "../components/DiffChart";
+import { WinChanceChart, pct, points } from "../components/WinChanceChart";
 import { Badge, Card, ChampionIcon, EmptyState, ErrorState, ItemIcon, Skeleton, Stat, cx } from "../components/ui";
-import type { ScoreboardRow } from "../lib/api";
+import type { ScoreboardRow, WinProbability } from "../lib/api";
 import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
 import { useMatchDetail } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
@@ -52,6 +53,8 @@ export function MatchDetail() {
         />
         <Stat label="Kill participation" value={`${Math.round(((f.kill_participation as number) ?? 0) * 100)}%`} />
       </div>
+
+      <WinChanceCard wp={d.win_probability} />
 
       {timeline ? (
         <div className="grid gap-5 lg:grid-cols-2">
@@ -143,6 +146,66 @@ function TeamTable({
             ))}
           </tbody>
         </table>
+      </div>
+    </Card>
+  );
+}
+
+function clock(minute: number) {
+  const total = Math.round(minute * 60);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function WinChanceCard({ wp }: { wp: WinProbability | undefined }) {
+  if (!wp) return null;
+  if (!wp.available) {
+    if (wp.reason === "no_timeline" || wp.games_needed == null) return null;
+    return (
+      <Card title="Win chance">
+        <p className="text-sm text-muted">
+          The minute-by-minute win chance appears once the site has learned from {wp.games_needed} games (
+          {wp.games_cached ?? 0} so far). Every player who looks themselves up adds their games.
+        </p>
+      </Card>
+    );
+  }
+  const start = wp.series[0]?.win_prob ?? 0.5;
+  const end = wp.series[wp.series.length - 1]?.win_prob ?? 0.5;
+  const yours = wp.your_events_total_impact;
+  return (
+    <Card title="Win chance">
+      <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+        <div>
+          <WinChanceChart series={wp.series} moments={wp.moments} />
+          <p className="mt-2 text-xs text-muted">
+            Your team's chance of winning at each minute, from {pct(start)} to {pct(end)}. Dots mark the moments
+            below. Estimated from {wp.model.games.toLocaleString()} games the site has analyzed.
+          </p>
+        </div>
+        <div>
+          <h3 className="mb-2 text-sm font-medium">Moments that swung it</h3>
+          {wp.moments.length ? (
+            <ol className="space-y-2">
+              {wp.moments.map((m) => (
+                <li key={`${m.minute}-${m.text}`} className="flex items-start gap-3 text-sm">
+                  <span className="tabular w-11 shrink-0 text-muted">{clock(m.minute)}</span>
+                  <span className="min-w-0 flex-1">
+                    {m.text}
+                    <span className="block text-xs text-muted">at {pct(m.win_prob_before)} win chance</span>
+                  </span>
+                  <Badge tone={m.impact >= 0 ? "win" : "loss"}>{points(m.impact)}</Badge>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-sm text-muted">No single event moved this game much.</p>
+          )}
+          {yours != null && (
+            <p className="mt-3 border-t border-border pt-3 text-xs text-muted">
+              Your own kills and deaths added up to <span className="text-text">{points(yours)}</span> of win chance.
+            </p>
+          )}
+        </div>
       </div>
     </Card>
   );

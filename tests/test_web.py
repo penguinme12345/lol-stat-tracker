@@ -337,3 +337,50 @@ def test_sqlite_data_directory_is_created(tmp_path) -> None:
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
     assert (tmp_path / "nested" / "dir" / "web.db").exists()
+
+
+def test_win_probability_trains_from_cached_games(env) -> None:
+    client, app, fake, db = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+
+    detail = client.get(f"/api/players/{PUUID}/matches/NA1_1001").json()
+    assert detail["win_probability"] == {"available": False, "games_cached": 24, "games_needed": 150}
+
+    worker = app.state.worker
+    worker.win_model_min_games = 20
+    assert worker.train_models() is True
+    assert worker.train_models() is False  # nothing new since
+
+    detail = client.get(f"/api/players/{PUUID}/matches/NA1_1001").json()
+    wp = detail["win_probability"]
+    assert wp["available"] is True
+    assert len(wp["series"]) == 26
+    assert all(0 <= p["win_prob"] <= 1 for p in wp["series"])
+    assert wp["model"]["games"] == 24
+    assert {m["text"] for m in wp["moments"]} >= {"You died"}
+
+
+def test_report_includes_model_evidence(env) -> None:
+    client, app, *_ = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    intel = client.get(f"/api/players/{PUUID}/report").json()["report"]["intelligence"]
+    evidence = intel["evidence"]
+    assert evidence["games"] == 24
+    assert 0 < evidence["games_tested"] < 24
+    assert evidence["reliability"] in {"low", "moderate", "high"}
+    if evidence["reliability"] == "low":
+        assert intel["counterfactual_deltas"] == []
+        assert evidence["reasons"]
+
+
+def test_win_probability_does_not_retrain_past_the_cap(env) -> None:
+    client, app, *_ = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    worker = app.state.worker
+    worker.win_model_min_games = 10
+    worker.win_model_max_games = 12  # far below the 24 cached games
+    assert worker.train_models() is True
+    assert worker.train_models() is False

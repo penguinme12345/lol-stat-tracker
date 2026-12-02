@@ -213,16 +213,22 @@ RIOT_API_KEY=RGAPI-...
   - `reports/last_game_report.md`
   - `reports/weekly_summary.md`
 
-## Intelligence Notes (v2)
+## How the models work
 
-- Performance index uses context-aware filtering (`champion+role`, fallback `role`, fallback global).
-- Index uses rolling 20-game values to reduce volatility.
-- Coaching targets use win-percentile thresholds (60th for increase, 40th for decrease) instead of simple win means.
-- Win-state analytics include lead conversion, comeback rate, throw rate, and snowball strength.
+**Per-player model** (`lol_stat_tracker/train.py`, `lol_stat_tracker/ml/evaluation.py`). One player has tens of
+games, so the model is tested with time-ordered cross-validation: it's trained on older games and scored on newer
+ones it hasn't seen, across several folds, and every metric comes with a 90% bootstrap interval. It has to beat two
+baselines (always predicting the player's win rate, and gold lead at 15 alone) on Brier score. A regularized logistic
+regression is the default; LightGBM is only tried once a player has 80+ games. The verdict (`high`, `moderate` or
+`low`) is shown on the Coaching page, and "what if" estimates are hidden while it's `low`.
 
-## Intelligence Notes (v4 in progress)
+**Win-chance model** (`lol_stat_tracker/ml/winprob.py`). Learns P(win) from game state at each minute (gold, XP,
+kills, towers, inhibitors, dragons, Elder, Baron, Herald, Grubs, game time) using every cached game's timeline, all
+ten players' games included. Each frame is used from both teams' sides so the two teams' chances always add to 100%,
+and monotonic constraints keep it sensible (more gold or objectives never lowers your chance). It's cross-validated by
+game and only replaces a gold-only baseline if it beats it. The worker trains it when no sync is waiting, once
+`WIN_MODEL_MIN_GAMES` (150) games are cached, and retrains after the count grows 25%. Models are stored in the
+`ml_models` table with their metrics (`lol_stat_tracker/ml/registry.py`).
 
-- Primary post-game explainer now trains as LightGBM with a Random Forest baseline agreement signal.
-- Early outlook model uses leakage-safe features focused on pre-15 minute information.
-- Context hierarchy is stricter: champion+role (>=25), role (>=40), else global.
-- Intelligence payload now includes counterfactual win-rate deltas, contribution percentages, and behavioral dimension scores.
+Match detail uses it for the win-chance curve and for "moments that swung it": each event's effect is the model's
+estimate with and without that one event at that moment.

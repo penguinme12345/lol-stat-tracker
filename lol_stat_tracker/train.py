@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,14 +11,12 @@ from typing import Any
 import joblib
 import pandas as pd
 from lightgbm import LGBMClassifier
-from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.inspection import permutation_importance
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, roc_auc_score
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from lol_stat_tracker.config import (
     EARLY_METRICS_PATH,
@@ -28,6 +27,7 @@ from lol_stat_tracker.config import (
     RF_BASELINE_MODEL_PATH,
     ensure_directories,
 )
+from lol_stat_tracker.ml.evaluation import evaluate, heldout_permutation_importance, time_series_folds
 
 TARGET_COL = "win"
 CATEGORICAL_COLS = {"champion", "role", "diff_reference", "opponent_resolution_quality"}
@@ -152,34 +152,6 @@ def _load_matches(path: Path | None = None) -> pd.DataFrame:
     return df
 
 
-def _permutation_importance_pairs(model: Pipeline, x_test: pd.DataFrame, y_test: pd.Series) -> list[dict[str, float]]:
-    if x_test.empty:
-        return []
-
-    scoring = "roc_auc" if y_test.nunique() > 1 else "accuracy"
-    try:
-        result = permutation_importance(
-            model,
-            x_test,
-            y_test,
-            n_repeats=12,
-            random_state=42,
-            n_jobs=-1,
-            scoring=scoring,
-        )
-    except Exception:
-        return []
-
-    pairs: list[dict[str, float]] = []
-    for feature, score in zip(FEATURE_COLS, result.importances_mean, strict=True):
-        pairs.append({"feature": feature, "importance": max(float(score), 0.0)})
-
-    pairs = sorted(pairs, key=lambda x: x["importance"], reverse=True)
-    if not pairs or pairs[0]["importance"] <= 0:
-        return []
-    return pairs
-
-
 MIN_MATCHES_TO_TRAIN = 20
 
 
@@ -211,136 +183,147 @@ def ensure_feature_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _preprocess(features: list[str], scale: bool) -> ColumnTransformer:
+    categorical = [c for c in features if c in CATEGORICAL_COLS]
+    numeric = [c for c in features if c not in CATEGORICAL_COLS]
+    num_step: Any = Pipeline([("impute", SimpleImputer(strategy="median")), ("scale", StandardScaler())])
+    if not scale:
+        num_step = SimpleImputer(strategy="median")
+    return ColumnTransformer(
+        transformers=[
+            ("num", num_step, numeric),
+            ("cat", OneHotEncoder(handle_unknown="ignore", min_frequency=3), categorical),
+        ]
+    )
+
+
+def make_logistic(features: list[str], c: float = 0.1) -> Callable[[], Pipeline]:
+    """Strongly regularized logistic regression: the right default for tens of games."""
+
+    def factory() -> Pipeline:
+        return Pipeline(
+            [("preprocess", _preprocess(features, scale=True)), ("lr", LogisticRegression(C=c, max_iter=2000))]
+        )
+
+    return factory
+
+
+def make_lightgbm(features: list[str]) -> Callable[[], Pipeline]:
+    def factory() -> Pipeline:
+        return Pipeline(
+            [
+                ("preprocess", _preprocess(features, scale=False)),
+                (
+                    "lgbm",
+                    LGBMClassifier(
+                        n_estimators=200,
+                        learning_rate=0.03,
+                        num_leaves=7,
+                        min_child_samples=8,
+                        subsample=0.8,
+                        subsample_freq=1,
+                        colsample_bytree=0.7,
+                        reg_lambda=1.0,
+                        random_state=42,
+                        verbose=-1,
+                    ),
+                ),
+            ]
+        )
+
+    return factory
+
+
+def make_random_forest(features: list[str]) -> Callable[[], Pipeline]:
+    def factory() -> Pipeline:
+        return Pipeline(
+            [
+                ("preprocess", _preprocess(features, scale=False)),
+                ("rf", RandomForestClassifier(n_estimators=200, min_samples_leaf=3, random_state=42, n_jobs=-1)),
+            ]
+        )
+
+    return factory
+
+
+def _gold_baseline() -> Pipeline:
+    return Pipeline([("impute", SimpleImputer(strategy="median")), ("lr", LogisticRegression(max_iter=1000))])
+
+
+# LightGBM needs more games than one player usually has before it can beat a regularized linear model.
+MIN_MATCHES_FOR_BOOSTING = 80
+
+
 def fit_models(df: pd.DataFrame) -> TrainedModels:
-    """Train the post-game, baseline and early models on one player's games. Pure: writes nothing."""
+    """Evaluate candidate models with time-ordered CV, then fit the best one on all games. Pure: writes nothing."""
     df = ensure_feature_columns(df.sort_values("timestamp").reset_index(drop=True))
     if len(df) < MIN_MATCHES_TO_TRAIN:
         raise ValueError("Need at least 20 matches to train a stable model.")
+    y = df[TARGET_COL].astype(int)
+    if y.nunique() < 2:
+        raise ValueError("All analyzed games have the same result, so there's nothing to learn from yet.")
 
-    split_idx = int(len(df) * 0.8)
-    if split_idx <= 0 or split_idx >= len(df):
-        raise ValueError("Invalid split for dataset length.")
-
-    train_df = df.iloc[:split_idx].copy()
-    test_df = df.iloc[split_idx:].copy()
-
-    x_train = train_df[FEATURE_COLS]
-    y_train = train_df[TARGET_COL]
-    x_test = test_df[FEATURE_COLS]
-    y_test = test_df[TARGET_COL]
-
-    categorical = ["champion", "role", "diff_reference", "opponent_resolution_quality"]
-    numeric = [col for col in FEATURE_COLS if col not in categorical]
-    preprocess = ColumnTransformer(
-        transformers=[
-            ("num", "passthrough", numeric),
-            ("cat", OneHotEncoder(handle_unknown="ignore"), categorical),
-        ]
+    candidates = {"logistic": make_logistic(FEATURE_COLS)}
+    if len(df) >= MIN_MATCHES_FOR_BOOSTING:
+        candidates["lightgbm"] = make_lightgbm(FEATURE_COLS)
+    evaluations = {
+        name: evaluate(df, FEATURE_COLS, factory, gold_baseline_factory=_gold_baseline)
+        for name, factory in candidates.items()
+    }
+    primary_name = min(
+        evaluations, key=lambda n: evaluations[n].get("metrics", {}).get("brier", {}).get("value") or 1.0
     )
+    evaluation = evaluations[primary_name]
 
-    model = Pipeline(
-        steps=[
-            ("preprocess", preprocess),
-            (
-                "lgbm",
-                LGBMClassifier(
-                    n_estimators=250,
-                    learning_rate=0.05,
-                    num_leaves=31,
-                    subsample=0.9,
-                    colsample_bytree=0.9,
-                    random_state=42,
-                    objective="binary",
-                    verbose=-1,
-                ),
-            ),
-        ]
+    model = candidates[primary_name]()
+    model.fit(df[FEATURE_COLS], y)
+
+    rf_eval = evaluate(df, FEATURE_COLS, make_random_forest(FEATURE_COLS))
+    rf_baseline = make_random_forest(FEATURE_COLS)()
+    rf_baseline.fit(df[FEATURE_COLS], y)
+    early_eval = evaluate(df, EARLY_FEATURE_COLS, make_logistic(EARLY_FEATURE_COLS), gold_baseline_factory=None)
+    early_model = make_logistic(EARLY_FEATURE_COLS)()
+    early_model.fit(df[EARLY_FEATURE_COLS], y)
+
+    folds = time_series_folds(len(df))
+    p_primary = evaluation.pop("oof_predictions", None)
+    p_rf = rf_eval.pop("oof_predictions", None)
+    early_eval.pop("oof_predictions", None)
+    for other in evaluations.values():
+        other.pop("oof_predictions", None)
+    agreement = 1.0
+    if p_primary is not None and p_rf is not None and len(p_primary):
+        agreement = float(((p_primary >= 0.5) == (p_rf >= 0.5)).mean())
+
+    importance_pairs = heldout_permutation_importance(
+        candidates[primary_name], df[FEATURE_COLS], y, FEATURE_COLS, folds
     )
-    primary_model_name = "lightgbm"
-    importance_pairs: list[dict[str, float]] = []
-    try:
-        model.fit(x_train, y_train)
-    except TypeError:
-        fallback = Pipeline(
-            steps=[
-                ("preprocess", clone(preprocess)),
-                ("hgb", HistGradientBoostingClassifier(max_depth=6, learning_rate=0.08, random_state=42)),
-            ]
-        )
-        fallback.fit(x_train, y_train)
-        model = fallback
-        primary_model_name = "sklearn_hgb_fallback"
-        importance_pairs = []
-
-    proba = model.predict_proba(x_test)[:, 1]
-    pred = model.predict(x_test)
-
-    auc = roc_auc_score(y_test, proba) if len(set(y_test)) > 1 else None
-    acc = accuracy_score(y_test, pred)
-
-    importance_pairs = _permutation_importance_pairs(model, x_test, y_test)
-
-    feature_names = model.named_steps["preprocess"].get_feature_names_out()
-    if not importance_pairs:
-        default_importance = 1.0 / max(len(feature_names), 1)
-        importance_pairs = [{"feature": name, "importance": default_importance} for name in feature_names[:25]]
-
-    rf_baseline = Pipeline(
-        steps=[
-            ("preprocess", clone(preprocess)),
-            ("rf", RandomForestClassifier(n_estimators=300, random_state=42, n_jobs=-1)),
-        ]
-    )
-    rf_baseline.fit(x_train, y_train)
-    rf_pred = rf_baseline.predict(x_test)
-    rf_proba = rf_baseline.predict_proba(x_test)[:, 1]
-    rf_auc = roc_auc_score(y_test, rf_proba) if len(set(y_test)) > 1 else None
-    rf_acc = accuracy_score(y_test, rf_pred)
-    model_agreement = float((pred == rf_pred).mean()) if len(pred) else 0.0
-
-    early_categorical = ["champion", "role", "diff_reference", "opponent_resolution_quality"]
-    early_numeric = [col for col in EARLY_FEATURE_COLS if col not in early_categorical]
-    early_preprocess = ColumnTransformer(
-        transformers=[
-            ("num", "passthrough", early_numeric),
-            ("cat", OneHotEncoder(handle_unknown="ignore"), early_categorical),
-        ]
-    )
-    early_model = Pipeline(
-        steps=[
-            ("preprocess", early_preprocess),
-            ("lr", LogisticRegression(max_iter=1200, class_weight="balanced")),
-        ]
-    )
-    early_model.fit(train_df[EARLY_FEATURE_COLS], y_train)
-    early_proba = early_model.predict_proba(test_df[EARLY_FEATURE_COLS])[:, 1]
-    early_pred = early_model.predict(test_df[EARLY_FEATURE_COLS])
-    early_auc = roc_auc_score(y_test, early_proba) if len(set(y_test)) > 1 else None
-    early_acc = accuracy_score(y_test, early_pred)
-
+    m = evaluation.get("metrics", {})
     metrics = {
         "num_matches": int(len(df)),
-        "train_size": int(len(train_df)),
-        "test_size": int(len(test_df)),
-        "primary_model": primary_model_name,
-        "accuracy": float(acc),
-        "roc_auc": float(auc) if auc is not None else None,
-        "rf_baseline_accuracy": float(rf_acc),
-        "rf_baseline_roc_auc": float(rf_auc) if rf_auc is not None else None,
-        "model_agreement": model_agreement,
-        "early_model_accuracy": float(early_acc),
-        "early_model_roc_auc": float(early_auc) if early_auc is not None else None,
-        "feature_importance_method": "permutation"
-        if importance_pairs and "__" not in importance_pairs[0]["feature"]
-        else "fallback_uniform",
+        "train_size": int(len(df)),
+        "test_size": int(evaluation.get("n_scored", 0)),
+        "primary_model": primary_name,
+        "accuracy": (m.get("accuracy") or {}).get("value"),
+        "roc_auc": (m.get("roc_auc") or {}).get("value"),
+        "brier": (m.get("brier") or {}).get("value"),
+        "rf_baseline_accuracy": (rf_eval.get("metrics", {}).get("accuracy") or {}).get("value"),
+        "rf_baseline_roc_auc": (rf_eval.get("metrics", {}).get("roc_auc") or {}).get("value"),
+        "model_agreement": agreement,
+        "early_model_accuracy": (early_eval.get("metrics", {}).get("accuracy") or {}).get("value"),
+        "early_model_roc_auc": (early_eval.get("metrics", {}).get("roc_auc") or {}).get("value"),
+        "feature_importance_method": "permutation" if importance_pairs else "unavailable",
         "feature_importance": importance_pairs[:25],
+        "reliability": evaluation.get("reliability", "low"),
+        "reliability_reasons": evaluation.get("reasons", []),
+        "evaluation": evaluation,
     }
     early_metrics = {
         "num_matches": int(len(df)),
-        "train_size": int(len(train_df)),
-        "test_size": int(len(test_df)),
-        "accuracy": float(early_acc),
-        "roc_auc": float(early_auc) if early_auc is not None else None,
+        "test_size": int(early_eval.get("n_scored", 0)),
+        "accuracy": metrics["early_model_accuracy"],
+        "roc_auc": metrics["early_model_roc_auc"],
+        "evaluation": early_eval,
         "feature_space": EARLY_FEATURE_COLS,
     }
     return TrainedModels(
