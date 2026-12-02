@@ -1,4 +1,5 @@
 import { Info } from "lucide-react";
+import { RankComparison } from "../components/RankComparison";
 import { Badge, Card, EmptyState, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
 import { featureLabel, num } from "../lib/format";
 import { useReport } from "../lib/queries";
@@ -35,11 +36,15 @@ export function Coaching() {
   if (report.isError) return <ErrorState error={report.error} />;
   if (!report.data) return <EmptyState title="No coaching yet">It appears after your first update finishes.</EmptyState>;
   const intel = report.data.report.intelligence;
+  const population = report.data.report.population;
   if (!intel) {
     return (
-      <EmptyState title="Not enough games yet">
-        Coaching needs {report.data.report.games_needed ?? 20} Summoner's Rift games. You have {report.data.games_analyzed}.
-      </EmptyState>
+      <div className="space-y-5">
+        <EmptyState title="Not enough games yet">
+          Coaching needs {report.data.report.games_needed ?? 20} Summoner's Rift games. You have {report.data.games_analyzed}.
+        </EmptyState>
+        {population && <RankComparison data={population} />}
+      </div>
     );
   }
   const lowConfidence = intel.confidence === "Low";
@@ -47,6 +52,8 @@ export function Coaching() {
   return (
     <div className="space-y-5">
       <EvidenceNote evidence={intel.evidence} games={report.data.games_analyzed} lowConfidence={lowConfidence} />
+
+      {population && <RankComparison data={population} />}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card title="Focus goal" className="lg:col-span-2">

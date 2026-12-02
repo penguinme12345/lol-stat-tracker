@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 
+from lol_stat_tracker.web import population
+from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
 from lol_stat_tracker.web.ml_jobs import maybe_train_win_probability
 from lol_stat_tracker.web.service import ClientFactory, claim_next_job, requeue_interrupted_jobs, run_sync
@@ -26,8 +28,14 @@ class SyncWorker:
         idle_seconds: float = 5.0,
         win_model_min_games: int = 150,
         win_model_max_games: int = 4000,
+        crawler: Crawler | None = None,
+        population_min_rows: int = 3000,
+        population_max_rows: int = 200000,
     ):
         self.db = db
+        self.crawler = crawler
+        self.population_min_rows = population_min_rows
+        self.population_max_rows = population_max_rows
         self.win_model_min_games = win_model_min_games
         self.win_model_max_games = win_model_max_games
         self.client_factory = client_factory
@@ -66,14 +74,24 @@ class SyncWorker:
 
     def train_models(self) -> bool:
         """Retrain shared models if enough new games arrived. Runs only when no sync is waiting."""
-        return maybe_train_win_probability(self.db.session, self.win_model_min_games, self.win_model_max_games)
+        trained = maybe_train_win_probability(self.db.session, self.win_model_min_games, self.win_model_max_games)
+        trained |= population.maybe_train(self.db.session, self.population_min_rows, self.population_max_rows)
+        return trained
+
+    def background_step(self) -> bool:
+        """One small piece of background work, in priority order. False when there's nothing to do."""
+        with self.db.session() as session:
+            if population.extract_pending(session, limit=25):
+                return True
+        if self.train_models():
+            return True
+        return bool(self.crawler and self.crawler.step(self.db.session))
 
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                if self.run_once():
+                if self.run_once() or self.background_step():
                     continue
-                self.train_models()
             except Exception:
                 logger.exception("Sync worker loop error")
             self._wake.wait(self.idle_seconds)

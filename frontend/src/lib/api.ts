@@ -10,6 +10,33 @@ export interface Player {
   platform: string;
   region: string;
   last_synced_at: string | null;
+  rank?: { tier: string; division: string | null; lp: number | null } | null;
+}
+
+export interface PopulationComparison {
+  role: string;
+  /** Tier the comparison uses, or "ALL" when there isn't enough data for the player's own tier yet. */
+  tier: string;
+  exact_tier: boolean;
+  population_games: number;
+  your_games: number;
+  stats: {
+    stat: string;
+    you: number;
+    median: number;
+    p25: number;
+    p75: number;
+    percentile: number;
+    better_than_pct: number;
+    higher_is_better: boolean;
+  }[];
+  role_model?: {
+    games: number;
+    auc: Interval | null;
+    beats_baseline: boolean;
+    calibration_error: number;
+    drivers: { feature: string; importance: number }[];
+  };
 }
 
 export interface Job {
@@ -122,6 +149,7 @@ export interface ReportResponse {
   generated_at: string;
   report: {
     basics: Basics;
+    population?: PopulationComparison | null;
     games_needed?: number;
     intelligence?: Intelligence;
     weekly?: { win_state: WinState; leaks: string[] } | null;

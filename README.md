@@ -230,5 +230,20 @@ game and only replaces a gold-only baseline if it beats it. The worker trains it
 `WIN_MODEL_MIN_GAMES` (150) games are cached, and retrains after the count grows 25%. Models are stored in the
 `ml_models` table with their metrics (`lol_stat_tracker/ml/registry.py`).
 
+**Population models** (`lol_stat_tracker/ml/population.py`, `web/population.py`, `web/crawler.py`). Every cached
+game stores a feature row for all ten players, tagged with an approximate rank. A background crawler adds ranked
+games: it reads league-v4 pages for a tier (weighted toward the ranks of players who've been looked up), takes each
+seed player's last 10 Ranked Solo games, and downloads them one at a time, only when no sync is waiting and within
+`CRAWL_MATCHES_PER_HOUR` (default 300; each game is two Riot calls). From those rows the worker builds:
+
+- rank benchmarks: per role and tier, the distribution of CS/min, CS@10, gold and XP diff @10, deaths, kill
+  participation, damage, vision and objective participation. A player's report compares their averages in their main
+  role with the games at their rank ("better than 73% of Gold mid laners' games"), falling back to all ranks until
+  their tier has enough games;
+- a LightGBM win model per role (from 500 player-games), cross-validated by game against a gold-only baseline, with
+  permutation importance as "what decides games for mid laners". It's only shown once it beats the baseline.
+
+Training starts at `POPULATION_MIN_ROWS` (3,000 player-games) and repeats after 25% growth.
+
 Match detail uses it for the win-chance curve and for "moments that swung it": each event's effect is the model's
 estimate with and without that one event at that moment.

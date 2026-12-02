@@ -23,3 +23,14 @@ describe("format helpers", () => {
     expect(featureLabel("num__vision_score")).toBe("Vision score");
   });
 });
+
+describe("ranks", () => {
+  it("formats ordinals and ranks", async () => {
+    const { ordinal, rankLabel } = await import("../lib/format");
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 73, 100].map(ordinal)).toEqual([
+      "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "73rd", "100th",
+    ]);
+    expect(rankLabel({ tier: "GOLD", division: "II", lp: 41 })).toBe("Gold II · 41 LP");
+    expect(rankLabel({ tier: "MASTER", division: null, lp: 120 })).toBe("Master · 120 LP");
+  });
+});
