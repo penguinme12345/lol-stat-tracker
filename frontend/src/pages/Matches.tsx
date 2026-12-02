@@ -28,7 +28,7 @@ export function Matches() {
   if (matches.isError) return <ErrorState error={matches.error} />;
   if (!all.length) return <EmptyState title="No Summoner's Rift games yet">Update your games to see them here.</EmptyState>;
 
-  const select = "h-9 rounded-lg border border-border bg-surface px-2 text-sm";
+  const select = "h-9 rounded-sm border border-border bg-surface px-2 text-sm";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">

@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
 import { ApiError, api, isActive, type Job, type Player } from "../lib/api";
 import { fromSlug, rankLabel, serverLabel, timeAgo } from "../lib/format";
-import { Badge, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
+import { Badge, ChampionBackdrop, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
+import { useReport } from "../lib/queries";
 
 export interface PlayerContext {
   player: Player;
@@ -22,7 +23,7 @@ const TABS = [
 ];
 
 export function PlayerLayout() {
-  const { server = "", slug = "" } = useParams();
+  const { server = "", slug = "", matchId } = useParams();
   const queryClient = useQueryClient();
 
   // Open from a shared link: use the cached player if we have one, otherwise look them up (which queues a sync).
@@ -47,6 +48,8 @@ export function PlayerLayout() {
     refetchInterval: (q) => (isActive(q.state.data?.job) ? 1500 : false),
   });
   const job = stateQuery.data?.job ?? null;
+  // Report is also used by the Overview tab, so this shares the same cached request.
+  const report = useReport(puuid ?? "");
 
   // When a sync finishes, reload everything that depends on the player's games.
   const wasActive = useRef(false);
@@ -66,7 +69,7 @@ export function PlayerLayout() {
   if (playerQuery.isPending) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-16 w-72" />
+        <Skeleton className="h-52 w-full" />
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -75,57 +78,68 @@ export function PlayerLayout() {
   if (playerQuery.isError) return <ErrorState error={playerQuery.error} />;
 
   const player = stateQuery.data?.player ?? playerQuery.data;
+  const mostPlayed = Object.keys(report.data?.report.basics.most_played ?? {})[0] ?? null;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold sm:text-3xl">
-            {player.game_name}
-            <span className="text-muted">#{player.tag_line}</span>
-          </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
-            <Badge>{serverLabel(player.platform)}</Badge>
-            {player.rank && <Badge tone="gold">{rankLabel(player.rank)}</Badge>}
-            <span>Updated {timeAgo(player.last_synced_at)}</span>
+    <div className="space-y-6">
+      <div className="relative -mx-4 overflow-hidden border-y border-border sm:mx-0 sm:rounded-sm sm:border">
+        {/* A single game has its own art below, so the player header stays plain there. */}
+        {!matchId && <ChampionBackdrop champion={mostPlayed} />}
+        <div className={cx("relative flex flex-col justify-end gap-5 p-4 sm:flex-row sm:items-end sm:justify-between sm:p-6", !matchId && "min-h-[180px] sm:min-h-[220px]")}>
+          <div>
+            <div className="font-mono text-[11px] text-muted">
+              {serverLabel(player.platform).toLowerCase()}
+              {mostPlayed && <span className="text-faint"> · mostly {mostPlayed.toLowerCase()}</span>}
+            </div>
+            <h1 className="mt-2 text-3xl font-medium tracking-tight sm:text-5xl">
+              {player.game_name}
+              <span className="text-muted/70">#{player.tag_line}</span>
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted">
+              {player.rank && <Badge tone="gold">{rankLabel(player.rank)}</Badge>}
+              <span>updated {timeAgo(player.last_synced_at)}</span>
+            </div>
           </div>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <button
-            onClick={() => refresh.mutate()}
-            disabled={refresh.isPending || isActive(job)}
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-2 disabled:opacity-50"
-          >
-            <RefreshCw className={cx("size-4", isActive(job) && "animate-spin")} aria-hidden />
-            {isActive(job) ? "Updating…" : "Update games"}
-          </button>
-          {refresh.isError && <span className="text-xs text-loss">{(refresh.error as Error).message}</span>}
+          <div className="flex flex-col items-start gap-1 sm:items-end">
+            <button
+              onClick={() => refresh.mutate()}
+              disabled={refresh.isPending || isActive(job)}
+              className="inline-flex h-9 items-center gap-2 rounded-sm border border-border-strong bg-bg/70 px-3 text-sm backdrop-blur-sm hover:border-muted disabled:opacity-50"
+            >
+              <RefreshCw className={cx("size-3.5", isActive(job) && "animate-spin")} aria-hidden />
+              {isActive(job) ? "Updating…" : "Update games"}
+            </button>
+            {refresh.isError && <span className="text-xs text-loss">{(refresh.error as Error).message}</span>}
+          </div>
         </div>
       </div>
 
       <SyncBanner job={job} />
 
-      <nav className="-mx-4 overflow-x-auto px-4" aria-label="Player sections">
-        <div className="flex min-w-max gap-1 border-b border-border">
-          {TABS.map((t) => (
+      <nav className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label="Player sections">
+        <div className="flex min-w-max gap-5 border-b border-border sm:gap-7">
+          {TABS.map((t, i) => (
             <NavLink
               key={t.label}
               to={t.to}
               end={t.end}
               className={({ isActive: active }) =>
                 cx(
-                  "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
-                  active ? "border-gold text-text" : "border-transparent text-muted hover:text-text",
+                  "-mb-px flex items-baseline gap-1.5 border-b py-2.5 text-sm lowercase",
+                  active ? "border-accent text-text" : "border-transparent text-muted hover:text-text",
                 )
               }
             >
+              <span className="font-mono text-[10px] text-faint">{String(i + 1).padStart(2, "0")}</span>
               {t.label}
             </NavLink>
           ))}
         </div>
       </nav>
 
-      <Outlet context={{ player, job } satisfies PlayerContext} />
+      <div className="indexed">
+        <Outlet context={{ player, job } satisfies PlayerContext} />
+      </div>
     </div>
   );
 }
@@ -138,9 +152,9 @@ function SyncBanner({ job }: { job: Job | null }) {
   if (!isActive(job)) return null;
   const waiting = job.status === "queued" && job.queue_position > 1;
   return (
-    <div className="rounded-xl border border-gold/30 bg-gold/5 p-4" role="status">
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="font-medium">
+    <div className="rounded-sm border border-border p-4" role="status">
+      <div className="flex items-center justify-between gap-3 font-mono text-xs">
+        <span className="text-text">
           {waiting ? `You're #${job.queue_position} in line` : job.message || "Updating your games"}
         </span>
         {job.total > 0 && (

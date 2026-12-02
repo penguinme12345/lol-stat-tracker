@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../lib/api";
@@ -46,9 +46,10 @@ export function LookupForm({ compact = false, initialRiotId = "" }: { compact?: 
     }
   }
 
+  const h = compact ? "h-9 text-sm" : "h-12";
   return (
     <form onSubmit={submit} className="w-full">
-      <div className={cx("flex flex-col gap-2 sm:flex-row", compact && "sm:gap-2")}>
+      <div className="flex flex-col gap-2 sm:flex-row sm:gap-0 sm:rounded-sm sm:border sm:border-border-strong sm:bg-surface sm:focus-within:border-muted">
         <label className="sr-only" htmlFor={compact ? "riot-id-compact" : "riot-id"}>
           Riot ID
         </label>
@@ -56,12 +57,13 @@ export function LookupForm({ compact = false, initialRiotId = "" }: { compact?: 
           id={compact ? "riot-id-compact" : "riot-id"}
           value={riotId}
           onChange={(e) => setRiotId(e.target.value)}
-          placeholder="Riot ID, e.g. Faker#KR1"
+          placeholder="Name#TAG"
           maxLength={40}
           autoComplete="off"
+          spellCheck={false}
           className={cx(
-            "min-w-0 flex-1 rounded-lg border border-border bg-surface-2 px-3 text-text placeholder:text-muted",
-            compact ? "h-9 text-sm" : "h-12",
+            "w-full min-w-0 rounded-sm sm:flex-1 border border-border-strong bg-surface px-3 font-mono text-text placeholder:text-faint focus:outline-none sm:border-0 sm:bg-transparent",
+            h,
           )}
         />
         <label className="sr-only" htmlFor={compact ? "server-compact" : "server"}>
@@ -71,7 +73,10 @@ export function LookupForm({ compact = false, initialRiotId = "" }: { compact?: 
           id={compact ? "server-compact" : "server"}
           value={server}
           onChange={(e) => setServer(e.target.value)}
-          className={cx("rounded-lg border border-border bg-surface-2 px-3 text-text", compact ? "h-9 text-sm" : "h-12")}
+          className={cx(
+            "rounded-sm border border-border-strong bg-surface px-3 text-sm text-text focus:outline-none sm:rounded-none sm:border-0 sm:border-l sm:bg-transparent",
+            h,
+          )}
         >
           {SERVERS.map((s) => (
             <option key={s.value} value={s.value}>
@@ -83,12 +88,12 @@ export function LookupForm({ compact = false, initialRiotId = "" }: { compact?: 
           type="submit"
           disabled={busy}
           className={cx(
-            "inline-flex items-center justify-center gap-2 rounded-lg bg-gold px-4 font-semibold text-bg hover:bg-gold-soft disabled:opacity-60",
-            compact ? "h-9 text-sm" : "h-12",
+            "inline-flex items-center justify-center gap-2 rounded-sm bg-accent px-5 font-medium text-bg hover:bg-text disabled:opacity-60 sm:m-1 sm:h-auto",
+            h,
           )}
         >
-          <Search className="size-4" aria-hidden />
           {busy ? "Looking up…" : "Analyze"}
+          <ArrowRight className="size-4" aria-hidden />
         </button>
       </div>
       {error && (

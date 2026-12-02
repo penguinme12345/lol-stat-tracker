@@ -2,10 +2,11 @@ import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Too
 import type { StatFormat } from "../lib/api";
 import { statValue } from "../lib/format";
 
-const LINE = "#e3c77a";
-const GOAL = "#3fb68b";
-const GRID = "#263042";
-const AXIS = "#8a94a8";
+import { C, axisTick, gridProps, tooltipStyle } from "../lib/chartTheme";
+
+const LINE = C.text;
+const GOAL = C.accent;
+const AXIS = C.faint;
 
 /** Rolling 5-game average of the focus stat, with the goal marked. */
 export function FocusChart({
@@ -29,12 +30,12 @@ export function FocusChart({
     <div className="h-44 w-full" role="img" aria-label={`${label}, 5-game average, with your goal of ${statValue(goal, fmt)}`}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={shown} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="game" stroke={AXIS} tick={{ fontSize: 12 }} tickLine={false} tickFormatter={(g: number) => `#${g}`} />
+          <CartesianGrid {...gridProps} />
+          <XAxis dataKey="game" stroke={AXIS} tick={axisTick} tickLine={false} tickFormatter={(g: number) => `#${g}`} />
           <YAxis
             domain={[lo - pad, hi + pad]}
             stroke={AXIS}
-            tick={{ fontSize: 12 }}
+            tick={axisTick}
             tickLine={false}
             axisLine={false}
             width={44}
@@ -44,15 +45,15 @@ export function FocusChart({
             y={goal}
             stroke={GOAL}
             strokeDasharray="5 4"
-            label={{ value: "Goal", position: "insideTopRight", fill: GOAL, fontSize: 12 }}
+            label={{ value: "goal", position: "insideTopRight", fill: GOAL, fontSize: 11, fontFamily: axisTick.fontFamily }}
           />
           <Tooltip
             cursor={{ stroke: AXIS, strokeWidth: 1 }}
-            contentStyle={{ background: "#182030", border: `1px solid ${GRID}`, borderRadius: 8, color: "#e6eaf2" }}
+            {...tooltipStyle}
             labelFormatter={(g) => `Game ${g}`}
             formatter={(v) => [statValue(Number(v), fmt), "5-game average"]}
           />
-          <Line type="monotone" dataKey="value" stroke={LINE} strokeWidth={2} dot={false} connectNulls activeDot={{ r: 4 }} />
+          <Line type="monotone" dataKey="value" stroke={LINE} strokeWidth={1.5} dot={false} connectNulls activeDot={{ r: 3.5, fill: GOAL, stroke: C.surface }} />
         </LineChart>
       </ResponsiveContainer>
     </div>

@@ -1,20 +1,20 @@
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { C, axisTick, gridProps, tooltipStyle } from "../lib/chartTheme";
 import type { TimelineEvent, TimelinePoint } from "../lib/api";
 import { signed } from "../lib/format";
 
 // Diverging single series: above zero = ahead (win green), below = behind (loss red), split at 0 with a gradient.
-const AHEAD = "#3fb68b";
-const BEHIND = "#e5534b";
-const GRID = "#263042";
-const AXIS = "#8a94a8";
+const AHEAD = C.win;
+const BEHIND = C.loss;
+const AXIS = C.faint;
 
 const EVENT_STYLE: Record<string, { label: string; color: string }> = {
   kill: { label: "Kill", color: AHEAD },
   death: { label: "Death", color: BEHIND },
-  dragon: { label: "Dragon", color: "#c8a24a" },
-  baron_nashor: { label: "Baron", color: "#c8a24a" },
-  riftherald: { label: "Herald", color: "#c8a24a" },
-  horde: { label: "Grubs", color: "#c8a24a" },
+  dragon: { label: "Dragon", color: C.objective },
+  baron_nashor: { label: "Baron", color: C.objective },
+  riftherald: { label: "Herald", color: C.objective },
+  horde: { label: "Grubs", color: C.objective },
   tower: { label: "Tower", color: AXIS },
 };
 
@@ -50,35 +50,35 @@ export function DiffChart({
         <AreaChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id={`fill-${id}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset={0} stopColor={AHEAD} stopOpacity={0.35} />
+              <stop offset={0} stopColor={AHEAD} stopOpacity={0.22} />
               <stop offset={zero} stopColor={AHEAD} stopOpacity={0.05} />
               <stop offset={zero} stopColor={BEHIND} stopOpacity={0.05} />
-              <stop offset={1} stopColor={BEHIND} stopOpacity={0.35} />
+              <stop offset={1} stopColor={BEHIND} stopOpacity={0.22} />
             </linearGradient>
             <linearGradient id={`line-${id}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset={zero} stopColor={AHEAD} />
               <stop offset={zero} stopColor={BEHIND} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+          <CartesianGrid {...gridProps} />
           <XAxis
             dataKey="minute"
             type="number"
             domain={[0, "dataMax"]}
             tickFormatter={(m: number) => `${Math.round(m)}m`}
             stroke={AXIS}
-            tick={{ fontSize: 12 }}
+            tick={axisTick}
             tickLine={false}
           />
           <YAxis
             stroke={AXIS}
-            tick={{ fontSize: 12 }}
+            tick={axisTick}
             tickLine={false}
             axisLine={false}
             width={48}
             tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v))}
           />
-          <ReferenceLine y={0} stroke={AXIS} />
+          <ReferenceLine y={0} stroke={C.muted} strokeOpacity={0.6} />
           {events
             .filter((e) => EVENT_STYLE[e.type])
             .map((e, i) => (
@@ -92,7 +92,7 @@ export function DiffChart({
             ))}
           <Tooltip
             cursor={{ stroke: AXIS, strokeWidth: 1 }}
-            contentStyle={{ background: "#182030", border: `1px solid ${GRID}`, borderRadius: 8, color: "#e6eaf2" }}
+            {...tooltipStyle}
             labelFormatter={(m) => `Minute ${Math.round(Number(m))}`}
             formatter={(v) => [signed(Number(v)), label]}
           />
@@ -100,10 +100,10 @@ export function DiffChart({
             type="monotone"
             dataKey={dataKey}
             stroke={`url(#line-${id})`}
-            strokeWidth={2}
+            strokeWidth={1.75}
             fill={`url(#fill-${id})`}
             isAnimationActive={false}
-            activeDot={{ r: 4, strokeWidth: 2, stroke: "#121722" }}
+            activeDot={{ r: 4, strokeWidth: 2, stroke: C.surface }}
           />
         </AreaChart>
       </ResponsiveContainer>

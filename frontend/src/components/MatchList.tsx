@@ -7,7 +7,7 @@ export function MatchList({ matches }: { matches: MatchRow[] }) {
   const { server, slug } = useParams();
   const base = `/p/${server}/${encodeURIComponent(slug ?? "")}`;
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+    <ul className="divide-y divide-border overflow-hidden rounded-sm border border-border">
       {matches.map((m) => {
         const win = m.win === 1;
         return (
@@ -15,20 +15,21 @@ export function MatchList({ matches }: { matches: MatchRow[] }) {
             <Link
               to={`${base}/matches/${m.match_id}`}
               className={cx(
-                "flex items-center gap-3 border-l-4 px-3 py-3 hover:bg-surface-2 sm:gap-4 sm:px-4",
-                win ? "border-l-win" : "border-l-loss",
+                "group flex items-center gap-3 border-l-2 px-3 py-2.5 transition-colors hover:bg-surface sm:gap-5 sm:px-4",
+                win ? "border-l-win" : "border-l-loss/70",
               )}
             >
-              <ChampionIcon champion={m.champion} size={44} />
+              <ChampionIcon champion={m.champion} size={40} />
               <div className="w-24 shrink-0 sm:w-32">
-                <div className={cx("text-sm font-semibold", win ? "text-win" : "text-loss")}>{win ? "Victory" : "Defeat"}</div>
+                <div className={cx("font-mono text-xs lowercase", win ? "text-win" : "text-loss")}>{win ? "Victory" : "Defeat"}</div>
                 <div className="truncate text-xs text-muted">
                   {queueLabel(m.queue_id)} · {roleLabel(m.role)}
                 </div>
               </div>
               <div className="w-24 shrink-0">
-                <div className="tabular text-sm font-semibold">
-                  {m.kills} / <span className="text-loss">{m.deaths}</span> / {m.assists}
+                <div className="tabular text-sm font-medium">
+                  {m.kills} <span className="text-faint">/</span> <span className="text-loss">{m.deaths}</span>{" "}
+                  <span className="text-faint">/</span> {m.assists}
                 </div>
                 <div className="text-xs text-muted">{kda(m.kills, m.deaths, m.assists)} KDA</div>
               </div>
@@ -42,7 +43,7 @@ export function MatchList({ matches }: { matches: MatchRow[] }) {
                 </div>
                 <div className="text-xs text-muted">vs lane @10</div>
               </div>
-              <div className="ml-auto text-right text-xs text-muted">
+              <div className="tabular ml-auto text-right font-mono text-[11px] text-muted">
                 <div>{timeAgo(m.timestamp)}</div>
                 <div>{duration(m.duration_min)}</div>
               </div>

@@ -1,7 +1,7 @@
 import { Info, Minus, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import { FocusChart } from "../components/FocusChart";
 import { RankComparison } from "../components/RankComparison";
-import { Badge, Card, EmptyState, ErrorState, ProgressBar, ResultChip, Skeleton, cx } from "../components/ui";
+import { Badge, Card, EmptyState, ErrorState, Label, ProgressBar, ResultChip, Skeleton, cx } from "../components/ui";
 import type { Coaching as CoachingData } from "../lib/api";
 import { statValue } from "../lib/format";
 import { useReport, useWriteup } from "../lib/queries";
@@ -30,8 +30,8 @@ export function Coaching() {
   const nextUp = coaching.next_up ?? [];
   return (
     <div className="space-y-5">
-      <Card>
-        <p className="text-base leading-relaxed">{coaching.summary}</p>
+      <Card title="In short">
+        <p className="max-w-4xl text-lg leading-relaxed tracking-tight text-text/90">{coaching.summary}</p>
       </Card>
 
       {(report.data.writeup_enabled || report.data.report.writeup) && (
@@ -87,15 +87,15 @@ function FocusCard({ focus }: { focus: CoachingData["focus"] }) {
   const Trend = p.trend === "improving" ? TrendingUp : p.trend === "slipping" ? TrendingDown : Minus;
   return (
     <Card title="Focus for your next games" className="lg:col-span-2">
-      <p className="text-xl font-semibold text-gold-soft">{focus.headline}</p>
-      <p className="mt-2 text-sm text-muted">{focus.why}</p>
-      <div className="mt-4 flex gap-2 rounded-lg border border-border bg-surface-2 p-3 text-sm">
-        <span className="font-medium text-gold-soft">How:</span>
+      <p className="border-l-2 border-accent pl-4 text-2xl leading-snug font-medium tracking-tight">{focus.headline}</p>
+      <p className="mt-3 text-sm text-muted">{focus.why}</p>
+      <div className="mt-4 flex gap-3 rounded-sm bg-surface-2 p-3 text-sm">
+        <span className="font-mono text-xs leading-5 text-accent">how</span>
         <span>{focus.tip}</span>
       </div>
       <div className="mt-5">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span className="text-muted">Your progress</span>
+          <span className="font-mono text-xs text-muted">your progress</span>
           {p.trend && (
             <Badge tone={p.trend === "improving" ? "win" : p.trend === "slipping" ? "loss" : "neutral"}>
               <Trend className="size-3.5" aria-hidden />
@@ -116,14 +116,14 @@ function NextUpCard({ items }: { items: NonNullable<CoachingData["next_up"]> }) 
       <ol className="space-y-4">
         {items.map((n, i) => (
           <li key={n.stat} className="flex gap-3">
-            <span className="tabular flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-surface-2 text-xs font-semibold text-muted">
-              {i + 2}
+            <span className="tabular w-6 shrink-0 pt-px font-mono text-xs text-faint">
+              {String(i + 2).padStart(2, "0")}
             </span>
             <div className="min-w-0 text-sm">
               <p className="font-medium text-text">{n.headline}</p>
               <p className="mt-1 text-muted">{n.why}</p>
               <p className="mt-1">
-                <span className="font-medium text-gold-soft">How: </span>
+                <span className="font-mono text-xs text-accent">how </span>
                 {n.tip}
               </p>
             </div>
@@ -151,18 +151,18 @@ function DeathsCard({ deaths }: { deaths: NonNullable<CoachingData["deaths"]> })
               <div className="flex items-baseline justify-between gap-3 text-sm">
                 <span className={cx(p.stands_out ? "font-medium text-text" : "text-muted")}>{p.title}</span>
                 <span className="tabular shrink-0 text-muted">
-                  <span className={cx("font-semibold", p.stands_out ? "text-text" : "")}>{p.you.toFixed(1)}</span>
+                  <span className={cx("font-medium", p.stands_out ? "text-text" : "")}>{p.you.toFixed(1)}</span>
                   {p.typical != null && <> vs {p.typical.toFixed(1)}</>}
                 </span>
               </div>
-              <div className="relative mt-1.5 h-2 rounded-full bg-surface-2" aria-hidden>
+              <div className="relative mt-1.5 h-1.5 bg-surface-2" aria-hidden>
                 <div
-                  className={cx("h-2 rounded-full", p.stands_out ? "bg-loss" : "bg-muted/50")}
+                  className={cx("h-1.5", p.stands_out ? "bg-loss" : "bg-muted/40")}
                   style={{ width: `${(p.you / max) * 100}%` }}
                 />
                 {p.typical != null && (
                   <div
-                    className="absolute -top-1 h-4 w-0.5 rounded-full bg-text"
+                    className="absolute -top-1 h-3.5 w-px bg-text"
                     style={{ left: `calc(${(p.typical / max) * 100}% - 1px)` }}
                   />
                 )}
@@ -174,9 +174,9 @@ function DeathsCard({ deaths }: { deaths: NonNullable<CoachingData["deaths"]> })
         <p className="text-sm text-muted">Your recent deaths don't fit any of these patterns.</p>
       )}
       {reference && (
-        <p className="mt-4 flex items-center gap-2 text-xs text-muted">
-          <span className="inline-block h-2 w-4 rounded-full bg-loss" aria-hidden /> you, per game
-          <span className="ml-2 inline-block h-3 w-0.5 rounded-full bg-text" aria-hidden /> {reference}
+        <p className="mt-4 flex items-center gap-2 font-mono text-[11px] text-muted">
+          <span className="inline-block h-1.5 w-4 bg-loss" aria-hidden /> you, per game
+          <span className="ml-2 inline-block h-3 w-px bg-text" aria-hidden /> {reference}
         </p>
       )}
     </Card>
@@ -188,9 +188,9 @@ function PerformanceCard({ performance }: { performance: CoachingData["performan
     <Card title="Performance score">
       {performance.value != null ? (
         <>
-          <div className="tabular text-3xl font-bold">
+          <div className="tabular text-5xl font-medium tracking-tight">
             {performance.value}
-            <span className="text-base font-normal text-muted">/100</span>
+            <span className="font-mono text-sm text-faint">/100</span>
           </div>
           <ProgressBar value={performance.value} max={100} className="mt-2" />
         </>
@@ -230,7 +230,7 @@ function ListCard({
         <ul className="space-y-2 text-sm">
           {items.map((s) => (
             <li key={s.stat} className="flex gap-2">
-              <span className={cx("mt-2 size-1.5 shrink-0 rounded-full", tone === "win" ? "bg-win" : "bg-loss")} aria-hidden />
+              <span className={cx("mt-[9px] h-px w-3 shrink-0", tone === "win" ? "bg-win" : "bg-loss")} aria-hidden />
               <span>{s.text}</span>
             </li>
           ))}
@@ -254,13 +254,13 @@ function ModelCard({ coaching, games }: { coaching: CoachingData; games: number 
     <Card title="What the numbers say">
       <div className="grid gap-5 lg:grid-cols-2">
         <div>
-          <div className="mb-2 text-xs text-muted">If you matched players at your rank</div>
+          <Label className="mb-2">If you matched players at your rank</Label>
           {whatIfs.length ? (
             <ul className="space-y-2 text-sm">
               {whatIfs.map((w) => (
                 <li key={w.stat} className="flex items-start justify-between gap-3">
                   <span>{w.text}</span>
-                  <span className="tabular shrink-0 font-semibold text-win">+{Math.round(w.win_rate_delta * 100)}</span>
+                  <span className="tabular shrink-0 font-mono text-xs text-win">+{Math.round(w.win_rate_delta * 100)}</span>
                 </li>
               ))}
             </ul>
@@ -274,7 +274,7 @@ function ModelCard({ coaching, games }: { coaching: CoachingData; games: number 
           {adjustment && <p className="mt-4 text-sm">{adjustment.text}</p>}
         </div>
         <div className="flex gap-2 text-sm text-muted">
-          <Info className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden />
+          <Info className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
           <div className="space-y-1">
             {source === "population" ? (
               <p>
@@ -309,7 +309,7 @@ function WriteupCard({ puuid, stored }: { puuid: string; stored: string | null }
     <Card
       title={
         <span className="flex items-center gap-2">
-          <Sparkles className="size-4 text-gold" aria-hidden /> Coach's note
+          <Sparkles className="size-3.5 text-accent" aria-hidden /> Coach's note
         </span>
       }
     >
@@ -330,7 +330,7 @@ function WriteupCard({ puuid, stored }: { puuid: string; stored: string | null }
             type="button"
             onClick={() => writeup.mutate()}
             disabled={writeup.isPending}
-            className="rounded-lg border border-gold/50 bg-gold/10 px-3 py-1.5 text-sm font-medium text-gold-soft hover:bg-gold/20 disabled:opacity-60"
+            className="rounded-sm bg-accent px-3 py-1.5 text-sm font-medium text-bg hover:bg-text disabled:opacity-60"
           >
             {writeup.isPending ? "Writing…" : "Write it up for me"}
           </button>

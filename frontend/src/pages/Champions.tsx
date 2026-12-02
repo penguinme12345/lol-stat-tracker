@@ -17,10 +17,10 @@ export function Champions() {
         Comfort picks win at least 10 points more often than your average; needs-practice picks win 10 points less. Tags
         need 3+ games.
       </p>
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+      <div className="overflow-x-auto rounded-sm border border-border">
         <table className="w-full min-w-[640px] text-sm">
           <thead>
-            <tr className="border-b border-border text-left text-xs text-muted">
+            <tr className="border-b border-border text-left font-mono text-[11px] lowercase text-muted">
               <th className="px-4 py-3 font-medium">Champion</th>
               <th className="px-3 py-3 font-medium">Games</th>
               <th className="px-3 py-3 font-medium">Win rate</th>
@@ -49,7 +49,7 @@ export function Champions() {
                 <td className="tabular px-3 py-2">
                   {c.games} <span className="text-muted">({c.wins}W {c.games - c.wins}L)</span>
                 </td>
-                <td className={cx("tabular px-3 py-2 font-semibold", c.win_rate >= 0.5 ? "text-win" : "text-loss")}>{pct(c.win_rate)}</td>
+                <td className={cx("tabular px-3 py-2 font-medium", c.win_rate >= 0.5 ? "text-win" : "text-loss")}>{pct(c.win_rate)}</td>
                 <td className="tabular px-3 py-2">{num(c.avg_kda, 2)}</td>
                 <td className="tabular px-3 py-2">{num(c.avg_cs_per_min)}</td>
                 <td className="tabular px-3 py-2">{Math.round(c.avg_damage_per_min)}</td>

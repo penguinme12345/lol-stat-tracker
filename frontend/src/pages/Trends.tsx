@@ -1,13 +1,13 @@
 import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from "recharts";
-import { Card, EmptyState, ErrorState, Skeleton, Stat } from "../components/ui";
+import { Card, EmptyState, ErrorState, Skeleton, Stat, StatStrip } from "../components/ui";
 import type { MatchRow } from "../lib/api";
+import { C, axisTick, gridProps, tooltipStyle } from "../lib/chartTheme";
 import { pct } from "../lib/format";
 import { useMatches, useReport } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
-const LINE = "#4f9cf9";
-const DOT = "#8a94a8";
-const GRID = "#263042";
+const LINE = C.accent;
+const DOT = C.muted;
 const WINDOW = 5;
 
 interface Metric {
@@ -48,15 +48,15 @@ export function Trends() {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <StatStrip>
         <Stat label="Win rate, last 10" value={pct(winRolling.at(-1))} tone={(winRolling.at(-1) ?? 0) >= 0.5 ? "win" : "loss"} />
         <Stat label="Lead conversion" value={pct(winState?.lead_conversion_rate)} hint="Wins when ahead at 15" />
         <Stat label="Comeback rate" value={pct(winState?.comeback_rate)} hint="Wins when behind at 15" />
         <Stat label="Throw rate" value={pct(winState?.throw_rate)} hint="Losses when ahead at 15" />
-      </div>
+      </StatStrip>
 
       <p className="text-sm text-muted">
-        Dots are single games. The blue line is your {WINDOW}-game average, oldest game on the left.
+        Dots are single games. The green line is your {WINDOW}-game average, oldest game on the left.
       </p>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -72,25 +72,25 @@ export function Trends() {
               key={m.key}
               title={m.title}
               action={
-                <span className="tabular text-sm">
+                <span className="tabular font-mono text-xs">
                   {m.format(last)}{" "}
-                  <span className={improving ? "text-win" : "text-loss"}>{improving ? "improving" : "slipping"}</span>
+                  <span className={improving ? "text-win" : "text-loss"}>{improving ? "↑ improving" : "↓ slipping"}</span>
                 </span>
               }
             >
               <div className="h-48" role="img" aria-label={`${m.title} per game with ${WINDOW}-game average`}>
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-                    <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="game" stroke={DOT} tick={{ fontSize: 11 }} tickLine={false} />
-                    <YAxis stroke={DOT} tick={{ fontSize: 11 }} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => m.format(v)} />
+                    <CartesianGrid {...gridProps} />
+                    <XAxis dataKey="game" stroke={C.faint} tick={axisTick} tickLine={false} />
+                    <YAxis stroke={C.faint} tick={axisTick} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => m.format(v)} />
                     <Tooltip
-                      contentStyle={{ background: "#182030", border: `1px solid ${GRID}`, borderRadius: 8, color: "#e6eaf2" }}
+                      {...tooltipStyle}
                       labelFormatter={(g) => `Game ${g}`}
                       formatter={(v, name) => [m.format(Number(v)), name === "avg" ? `${WINDOW}-game average` : "This game"]}
                     />
-                    <Scatter dataKey="value" fill={DOT} fillOpacity={0.6} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="avg" stroke={LINE} strokeWidth={2} dot={false} isAnimationActive={false} />
+                    <Scatter dataKey="value" fill={DOT} fillOpacity={0.45} shape={(p: { cx?: number; cy?: number }) => <circle cx={p.cx} cy={p.cy} r={2.25} fill={DOT} fillOpacity={0.5} />} isAnimationActive={false} />
+                    <Line type="monotone" dataKey="avg" stroke={LINE} strokeWidth={1.75} dot={false} isAnimationActive={false} />
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>

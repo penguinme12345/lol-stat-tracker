@@ -2,7 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { DiffChart, EventLegend } from "../components/DiffChart";
 import { WinChanceChart, pct, points } from "../components/WinChanceChart";
-import { Badge, Card, ChampionIcon, EmptyState, ErrorState, ItemIcon, Skeleton, Stat, cx } from "../components/ui";
+import { Badge, Card, ChampionBackdrop, ChampionIcon, EmptyState, ErrorState, ItemIcon, Label, Skeleton, Stat, StatStrip, cx } from "../components/ui";
 import type { ExplanationFactor, GameExplanation, ScoreboardRow, WinProbability } from "../lib/api";
 import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
 import { useMatchDetail } from "../lib/queries";
@@ -28,22 +28,26 @@ export function MatchDetail() {
 
   return (
     <div className="space-y-5">
-      <Link to={back} className="inline-flex items-center gap-1 text-sm text-muted hover:text-text">
-        <ArrowLeft className="size-4" aria-hidden /> All matches
+      <Link to={back} className="inline-flex items-center gap-1 font-mono text-xs text-muted hover:text-text">
+        <ArrowLeft className="size-3.5" aria-hidden /> all matches
       </Link>
 
-      <div className="flex flex-wrap items-center gap-4">
-        {me && <ChampionIcon champion={me.champion} size={64} />}
-        <div>
-          <div className={cx("text-2xl font-bold", win ? "text-win" : "text-loss")}>{win ? "Victory" : "Defeat"}</div>
-          <div className="text-sm text-muted">
-            {me?.champion} · {roleLabel(me?.role)} · {queueLabel(d.queue_id)} · {duration(d.duration_min)} ·{" "}
-            {timeAgo(d.game_end_ms)}
+      <div className="relative -mx-4 overflow-hidden border-y border-border sm:mx-0 sm:rounded-sm sm:border">
+        <ChampionBackdrop champion={me?.champion} />
+        <div className="relative flex min-h-[150px] items-end gap-4 p-4 sm:min-h-[170px] sm:p-6">
+          {me && <ChampionIcon champion={me.champion} size={56} className="border border-border-strong" />}
+          <div>
+            <div className={cx("font-mono text-xs lowercase", win ? "text-win" : "text-loss")}>{win ? "Victory" : "Defeat"}</div>
+            <div className="text-2xl font-medium tracking-tight sm:text-3xl">{me?.champion}</div>
+            <div className="mt-1 font-mono text-[11px] text-muted">
+              {roleLabel(me?.role).toLowerCase()} · {queueLabel(d.queue_id).toLowerCase()} · {duration(d.duration_min)} ·{" "}
+              {timeAgo(d.game_end_ms)}
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <StatStrip>
         <Stat label="K / D / A" value={me ? `${me.kills}/${me.deaths}/${me.assists}` : "–"} hint={me ? `${kda(me.kills, me.deaths, me.assists)} KDA` : undefined} />
         <Stat label="CS per minute" value={num(f.cs_per_min as number)} />
         <Stat
@@ -52,7 +56,7 @@ export function MatchDetail() {
           tone={((f.gold_diff_10 as number) ?? 0) >= 0 ? "win" : "loss"}
         />
         <Stat label="Kill participation" value={`${Math.round(((f.kill_participation as number) ?? 0) * 100)}%`} />
-      </div>
+      </StatStrip>
 
       <WinChanceCard wp={d.win_probability} />
 
@@ -109,7 +113,7 @@ function TeamTable({
       <div className="-mx-4 overflow-x-auto px-4 sm:-mx-5 sm:px-5">
         <table className="w-full min-w-[560px] text-sm">
           <thead>
-            <tr className="text-left text-xs text-muted">
+            <tr className="text-left font-mono text-[11px] lowercase text-muted">
               <th className="pb-2 font-medium">Player</th>
               <th className="pb-2 font-medium">KDA</th>
               <th className="pb-2 font-medium">CS</th>
@@ -119,12 +123,12 @@ function TeamTable({
           </thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.participant_id} className={cx("border-t border-border", p.is_player && "bg-gold/5")}>
+              <tr key={p.participant_id} className={cx("border-t border-border", p.is_player && "bg-accent/[0.04]")}>
                 <td className="py-2 pr-3">
                   <div className="flex items-center gap-2">
                     <ChampionIcon champion={p.champion} size={28} />
                     <div className="min-w-0">
-                      <div className={cx("max-w-36 truncate", p.is_player && "font-semibold text-gold-soft")}>{p.riot_id}</div>
+                      <div className={cx("max-w-36 truncate", p.is_player && "font-medium text-accent")}>{p.riot_id}</div>
                       <div className="text-xs text-muted">
                         {roleLabel(p.role)}
                         {p.is_opponent && (estimated ? " · likely lane opponent" : " · lane opponent")}
@@ -185,12 +189,12 @@ function WinChanceCard({ wp }: { wp: WinProbability | undefined }) {
           </p>
         </div>
         <div>
-          <h3 className="mb-2 text-sm font-medium">Moments that swung it</h3>
+          <Label className="mb-3">Moments that swung it</Label>
           {wp.moments.length ? (
             <ol className="space-y-2">
               {wp.moments.map((m) => (
                 <li key={`${m.minute}-${m.text}`} className="flex items-start gap-3 text-sm">
-                  <span className="tabular w-11 shrink-0 text-muted">{clock(m.minute)}</span>
+                  <span className="tabular w-11 shrink-0 font-mono text-xs leading-5 text-muted">{clock(m.minute)}</span>
                   <span className="min-w-0 flex-1">
                     {m.text}
                     <span className="block text-xs text-muted">at {pct(m.win_prob_before)} win chance</span>
@@ -248,7 +252,7 @@ function FactorList({
 }) {
   return (
     <div>
-      <div className="mb-2 text-xs text-muted">{title}</div>
+      <Label className="mb-2">{title}</Label>
       {factors.length ? (
         <ul className="space-y-3">
           {factors.map((f) => (
@@ -259,9 +263,9 @@ function FactorList({
                   <span className="text-text">{f.value_text}</span> vs {f.typical_text} typical
                 </span>
               </div>
-              <div className="mt-1 h-1.5 rounded-full bg-surface-2">
+              <div className="mt-1 h-1.5 bg-surface-2">
                 <div
-                  className={cx("h-full rounded-full", tone === "win" ? "bg-win" : "bg-loss")}
+                  className={cx("h-full", tone === "win" ? "bg-win" : "bg-loss")}
                   style={{ width: `${Math.max(6, (Math.abs(f.impact) / biggest) * 100)}%` }}
                 />
               </div>
