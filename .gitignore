@@ -8,3 +8,7 @@ reports/
 desktop/node_modules/
 desktop/dist/
 .venv/
+
+# Built web UI (frontend/ -> npm run build)
+lol_stat_tracker/web/ui/
+frontend/node_modules/

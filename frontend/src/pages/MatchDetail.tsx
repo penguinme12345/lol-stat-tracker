@@ -1,0 +1,149 @@
+import { ArrowLeft } from "lucide-react";
+import { Link, useParams } from "react-router";
+import { DiffChart, EventLegend } from "../components/DiffChart";
+import { Badge, Card, ChampionIcon, EmptyState, ErrorState, ItemIcon, Skeleton, Stat, cx } from "../components/ui";
+import type { ScoreboardRow } from "../lib/api";
+import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
+import { useMatchDetail } from "../lib/queries";
+import { usePlayer } from "./PlayerLayout";
+
+export function MatchDetail() {
+  const { player } = usePlayer();
+  const { matchId = "", server, slug } = useParams();
+  const detail = useMatchDetail(player.puuid, matchId);
+  const back = `/p/${server}/${encodeURIComponent(slug ?? "")}/matches`;
+
+  if (detail.isPending) return <Skeleton className="h-[600px]" />;
+  if (detail.isError) return <ErrorState error={detail.error} />;
+
+  const d = detail.data;
+  const me = d.scoreboard.find((p) => p.is_player);
+  const win = me?.win ?? false;
+  const allies = d.scoreboard.filter((p) => p.team_id === d.team_id);
+  const enemies = d.scoreboard.filter((p) => p.team_id !== d.team_id);
+  const f = d.player;
+  const timeline = d.timeline;
+  const opponentLabel = d.opponent_estimated ? "likely lane opponent" : "lane opponent";
+
+  return (
+    <div className="space-y-5">
+      <Link to={back} className="inline-flex items-center gap-1 text-sm text-muted hover:text-text">
+        <ArrowLeft className="size-4" aria-hidden /> All matches
+      </Link>
+
+      <div className="flex flex-wrap items-center gap-4">
+        {me && <ChampionIcon champion={me.champion} size={64} />}
+        <div>
+          <div className={cx("text-2xl font-bold", win ? "text-win" : "text-loss")}>{win ? "Victory" : "Defeat"}</div>
+          <div className="text-sm text-muted">
+            {me?.champion} · {roleLabel(me?.role)} · {queueLabel(d.queue_id)} · {duration(d.duration_min)} ·{" "}
+            {timeAgo(d.game_end_ms)}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="K / D / A" value={me ? `${me.kills}/${me.deaths}/${me.assists}` : "–"} hint={me ? `${kda(me.kills, me.deaths, me.assists)} KDA` : undefined} />
+        <Stat label="CS per minute" value={num(f.cs_per_min as number)} />
+        <Stat
+          label="Gold vs lane @10"
+          value={signed(f.gold_diff_10 as number)}
+          tone={((f.gold_diff_10 as number) ?? 0) >= 0 ? "win" : "loss"}
+        />
+        <Stat label="Kill participation" value={`${Math.round(((f.kill_participation as number) ?? 0) * 100)}%`} />
+      </div>
+
+      {timeline ? (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card title={timeline.has_opponent ? `Gold vs ${opponentLabel}` : "Gold vs enemy team average"}>
+            <DiffChart id="lane" series={timeline.series} dataKey="gold_diff" label="Gold diff" events={timeline.events} />
+            <EventLegend events={timeline.events} />
+          </Card>
+          <Card title="Team gold lead">
+            <DiffChart
+              id="team"
+              series={timeline.series}
+              dataKey="team_gold_diff"
+              label="Team gold diff"
+              events={timeline.events.filter((e) => e.type !== "kill" && e.type !== "death" && e.type !== "assist")}
+            />
+            <p className="mt-2 text-xs text-muted">Above the line: your team is ahead in total gold.</p>
+          </Card>
+          <Card title={`CS vs ${opponentLabel}`}>
+            <DiffChart id="cs" series={timeline.series} dataKey="cs_diff" label="CS diff" />
+          </Card>
+          <Card title={`XP vs ${opponentLabel}`}>
+            <DiffChart id="xp" series={timeline.series} dataKey="xp_diff" label="XP diff" />
+          </Card>
+        </div>
+      ) : (
+        <EmptyState title="No timeline for this game">Riot didn't return minute-by-minute data for this match.</EmptyState>
+      )}
+
+      <div className="space-y-5">
+        <TeamTable title="Your team" rows={allies} win={win} />
+        <TeamTable title="Enemy team" rows={enemies} win={!win} estimated={d.opponent_estimated} />
+      </div>
+    </div>
+  );
+}
+
+function TeamTable({
+  title,
+  rows,
+  win,
+  estimated = false,
+}: {
+  title: string;
+  rows: ScoreboardRow[];
+  win: boolean;
+  estimated?: boolean;
+}) {
+  return (
+    <Card title={title} action={<Badge tone={win ? "win" : "loss"}>{win ? "Victory" : "Defeat"}</Badge>}>
+      <div className="-mx-4 overflow-x-auto px-4 sm:-mx-5 sm:px-5">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted">
+              <th className="pb-2 font-medium">Player</th>
+              <th className="pb-2 font-medium">KDA</th>
+              <th className="pb-2 font-medium">CS</th>
+              <th className="pb-2 font-medium">Damage</th>
+              <th className="pb-2 font-medium">Items</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.participant_id} className={cx("border-t border-border", p.is_player && "bg-gold/5")}>
+                <td className="py-2 pr-3">
+                  <div className="flex items-center gap-2">
+                    <ChampionIcon champion={p.champion} size={28} />
+                    <div className="min-w-0">
+                      <div className={cx("max-w-36 truncate", p.is_player && "font-semibold text-gold-soft")}>{p.riot_id}</div>
+                      <div className="text-xs text-muted">
+                        {roleLabel(p.role)}
+                        {p.is_opponent && (estimated ? " · likely lane opponent" : " · lane opponent")}
+                      </div>
+                    </div>
+                  </div>
+                </td>
+                <td className="tabular py-2 pr-3">
+                  {p.kills}/{p.deaths}/{p.assists}
+                </td>
+                <td className="tabular py-2 pr-3">{p.cs}</td>
+                <td className="tabular py-2 pr-3">{(p.damage / 1000).toFixed(1)}k</td>
+                <td className="py-2">
+                  <div className="flex gap-0.5">
+                    {p.items.map((item, i) => (
+                      <ItemIcon key={i} itemId={item} size={22} />
+                    ))}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}

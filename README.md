@@ -19,14 +19,25 @@ Run it locally (SQLite, no setup):
 
 ```bash
 cp .env.example .env            # set RIOT_API_KEY
-uv run uvicorn lol_stat_tracker.web.app:app --reload
-# open http://127.0.0.1:8000
+uv run uvicorn lol_stat_tracker.web.app:app --reload     # API on :8000
+cd frontend && npm install && npm run dev                # UI on http://localhost:5173 (proxies /api to :8000)
 ```
+
+`npm run build` writes the UI into `lol_stat_tracker/web/ui/`, which FastAPI then serves at `/` (the Docker
+image does this automatically).
+
+### Frontend
+
+`frontend/` is a React 19 + TypeScript + Vite + Tailwind app with TanStack Query and Recharts. Pages: search,
+player overview, match history (filterable), match detail (gold/XP/CS vs lane opponent with kills, deaths and
+objectives marked, team gold lead, scoreboard), trends, champion pool and coaching. Champion and item images come
+from Riot's Data Dragon CDN. Checks: `npx tsc -b`, `npx vitest run`.
 
 How it works:
 
 - **API:** `POST /api/players` (lookup + queue sync), `GET /api/jobs/{id}` (progress, queue position),
-  `GET /api/players/{puuid}/report`, `GET /api/players/{puuid}/matches`, `POST /api/players/{puuid}/refresh`.
+  `GET /api/players/{puuid}/report`, `GET /api/players/{puuid}/matches`, `GET /api/players/{puuid}/matches/{match_id}`,
+  `GET /api/players/{puuid}/champions`, `POST /api/players/{puuid}/refresh`.
   Interactive docs at `/docs`.
 - **Worker:** a background thread runs one sync at a time, which keeps all users inside one Riot key's rate limit.
   Matches are stored once (compressed) and reused for every player in them. Timelines are only downloaded for

@@ -1,4 +1,12 @@
-# Hosted web app: FastAPI + background sync worker in one process.
+# Hosted web app: React UI built in a Node stage, served by FastAPI + background sync worker in one process.
+
+FROM node:22-slim AS ui
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.13-slim
 
 # LightGBM needs the OpenMP runtime.
@@ -13,6 +21,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
 COPY lol_stat_tracker ./lol_stat_tracker
+COPY --from=ui /lol_stat_tracker/web/ui ./lol_stat_tracker/web/ui
 COPY migrations ./migrations
 COPY alembic.ini ./
 

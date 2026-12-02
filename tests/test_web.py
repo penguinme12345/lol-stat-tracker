@@ -62,6 +62,40 @@ def fake_match(match_id: str, index: int, queue_id: int = 420) -> dict[str, Any]
     }
 
 
+def fake_timeline(index: int, minutes: int = 25) -> dict[str, Any]:
+    rng = random.Random(index * 7)
+    edge = rng.uniform(-40, 60)  # gold/min advantage of participant 3 over lane opponent 8
+    frames = []
+    for minute in range(minutes + 1):
+        participant_frames = {}
+        for pid in range(1, 11):
+            base = 500 + 380 * minute
+            if pid == 3:
+                base += edge * minute
+            participant_frames[str(pid)] = {
+                "totalGold": int(base + rng.uniform(-50, 50)),
+                "xp": int(450 * minute),
+                "minionsKilled": int(7 * minute),
+                "jungleMinionsKilled": 0,
+                "level": min(18, 1 + minute // 2),
+            }
+        events = []
+        if minute == 6:
+            events.append({"type": "CHAMPION_KILL", "timestamp": 6 * 60_000 + 5000, "killerId": 3, "victimId": 8})
+        if minute == 12:
+            events.append({"type": "CHAMPION_KILL", "timestamp": 12 * 60_000 + 9000, "killerId": 8, "victimId": 3})
+        if minute == 15:
+            events.append(
+                {"type": "ELITE_MONSTER_KILL", "timestamp": 15 * 60_000, "monsterType": "DRAGON", "killerTeamId": 100}
+            )
+        if minute == 18:
+            events.append(
+                {"type": "BUILDING_KILL", "timestamp": 18 * 60_000, "buildingType": "TOWER_BUILDING", "teamId": 200}
+            )
+        frames.append({"timestamp": minute * 60_000, "participantFrames": participant_frames, "events": events})
+    return {"metadata": {}, "info": {"frames": frames}}
+
+
 class FakeRiot:
     def __init__(self, region: str, n_matches: int = 30, aram_every: int = 5) -> None:
         self.region = region
@@ -87,7 +121,7 @@ class FakeRiot:
 
     def get_match_timeline(self, match_id: str) -> dict[str, Any]:
         self.calls.append(f"timeline:{match_id}")
-        return {"info": {"frames": []}}
+        return fake_timeline(int(match_id.split("_")[1]) - 1000)
 
 
 @pytest.fixture()
@@ -108,7 +142,11 @@ def env(tmp_path):
         trusted_proxy_hops=0,
         allowed_origins=(),
     )
-    app = create_app(settings=settings, db=db, client_factory=lambda region: fake, start_worker=False)
+    ui = tmp_path / "ui"
+    (ui / "assets").mkdir(parents=True)
+    (ui / "index.html").write_text("<title>LoL Coach Tracker</title>")
+    (ui / "assets" / "app.js").write_text("console.log(1)")
+    app = create_app(settings=settings, db=db, client_factory=lambda region: fake, start_worker=False, ui_dir=ui)
     with TestClient(app) as client:
         yield client, app, fake, db
 
@@ -118,10 +156,15 @@ def run_worker(app) -> None:
         pass
 
 
-def test_homepage_and_legal_served(env) -> None:
+def test_single_page_app_served(env) -> None:
     client, *_ = env
     assert "LoL Coach Tracker" in client.get("/").text
-    assert "isn't endorsed by Riot Games" in client.get("/legal").text
+    # Client-side routes fall back to index.html; assets are served as files; unknown API paths stay 404.
+    assert "LoL Coach Tracker" in client.get("/p/na1/Tester-NA1/matches").text
+    assert client.get("/assets/app.js").text == "console.log(1)"
+    assert client.get("/api/nope").status_code == 404
+    assert client.get("/../../etc/passwd").status_code in {200, 404}
+    assert "root:" not in client.get("/..%2F..%2Fetc%2Fpasswd").text
 
 
 def test_full_lookup_sync_and_report(env) -> None:
@@ -242,6 +285,30 @@ def test_payload_compression_roundtrip(env) -> None:
     with db.session() as session:
         assert unpack(session.get(Match, "NA1_5").payload) == payload
         assert session.query(PlayerMatch).count() == 0
+
+
+def test_match_detail_and_champions(env) -> None:
+    client, app, *_ = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+
+    detail = client.get(f"/api/players/{PUUID}/matches/NA1_1001").json()
+    assert len(detail["scoreboard"]) == 10
+    assert sum(p["is_player"] for p in detail["scoreboard"]) == 1
+    assert sum(p["is_opponent"] for p in detail["scoreboard"]) == 1
+    timeline = detail["timeline"]
+    assert timeline["has_opponent"]
+    assert detail["opponent_estimated"] is False  # roles line up in the fake data
+    assert len(timeline["series"]) == 26
+    assert {e["type"] for e in timeline["events"]} >= {"kill", "death", "dragon", "tower"}
+    tower = next(e for e in timeline["events"] if e["type"] == "tower")
+    assert tower["ally"] is True  # team 200 lost it, player is on 100
+
+    assert client.get(f"/api/players/{PUUID}/matches/NA1_9999").status_code == 404
+
+    champions = client.get(f"/api/players/{PUUID}/champions").json()["champions"]
+    assert sum(c["games"] for c in champions) == 24
+    assert {c["champion"] for c in champions} <= {"Ahri", "Zed", "Akali"}
 
 
 def test_client_ip_ignores_spoofed_forwarded_entries() -> None:
