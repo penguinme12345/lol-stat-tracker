@@ -6,14 +6,17 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
+    "alembic>=1.20",
     "fastapi>=0.165,<1",
     "joblib>=1.6",
     "lightgbm>=4.7",
     "pandas>=3.1,<4",
+    "psycopg[binary]>=3.3",
     "pydantic>=2.14,<3",
     "python-dotenv>=1.2",
     "requests>=2.34",
     "scikit-learn>=1.9",
+    "sqlalchemy>=2.1",
     "uvicorn>=0.55",
 ]
 

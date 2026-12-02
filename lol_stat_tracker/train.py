@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import joblib
 import pandas as pd
@@ -28,6 +30,7 @@ from lol_stat_tracker.config import (
 )
 
 TARGET_COL = "win"
+CATEGORICAL_COLS = {"champion", "role", "diff_reference", "opponent_resolution_quality"}
 FEATURE_COLS = [
     "duration_min",
     "champion",
@@ -145,7 +148,7 @@ def _load_matches(path: Path | None = None) -> pd.DataFrame:
     df = pd.read_csv(path).sort_values("timestamp").reset_index(drop=True)
     for col in set(FEATURE_COLS + EARLY_FEATURE_COLS):
         if col not in df.columns:
-            df[col] = "UNKNOWN" if col in {"champion", "role", "diff_reference", "opponent_resolution_quality"} else 0.0
+            df[col] = "UNKNOWN" if col in CATEGORICAL_COLS else 0.0
     return df
 
 
@@ -177,10 +180,41 @@ def _permutation_importance_pairs(model: Pipeline, x_test: pd.DataFrame, y_test:
     return pairs
 
 
+MIN_MATCHES_TO_TRAIN = 20
+
+
+@dataclass
+class TrainedModels:
+    model: Pipeline
+    rf_baseline: Pipeline
+    early_model: Pipeline
+    metrics: dict[str, Any]
+    early_metrics: dict[str, Any]
+
+
 def train_win_model() -> str:
     ensure_directories()
-    df = _load_matches()
-    if len(df) < 20:
+    trained = fit_models(_load_matches())
+    joblib.dump(trained.model, MODEL_PATH)
+    joblib.dump(trained.rf_baseline, RF_BASELINE_MODEL_PATH)
+    joblib.dump(trained.early_model, EARLY_MODEL_PATH)
+    METRICS_PATH.write_text(json.dumps(trained.metrics, indent=2), encoding="utf-8")
+    EARLY_METRICS_PATH.write_text(json.dumps(trained.early_metrics, indent=2), encoding="utf-8")
+    return str(METRICS_PATH)
+
+
+def ensure_feature_columns(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    for col in set(FEATURE_COLS + EARLY_FEATURE_COLS):
+        if col not in df.columns:
+            df[col] = "UNKNOWN" if col in CATEGORICAL_COLS else 0.0
+    return df
+
+
+def fit_models(df: pd.DataFrame) -> TrainedModels:
+    """Train the post-game, baseline and early models on one player's games. Pure: writes nothing."""
+    df = ensure_feature_columns(df.sort_values("timestamp").reset_index(drop=True))
+    if len(df) < MIN_MATCHES_TO_TRAIN:
         raise ValueError("Need at least 20 matches to train a stable model.")
 
     split_idx = int(len(df) * 0.8)
@@ -251,8 +285,6 @@ def train_win_model() -> str:
         default_importance = 1.0 / max(len(feature_names), 1)
         importance_pairs = [{"feature": name, "importance": default_importance} for name in feature_names[:25]]
 
-    joblib.dump(model, MODEL_PATH)
-
     rf_baseline = Pipeline(
         steps=[
             ("preprocess", clone(preprocess)),
@@ -265,7 +297,6 @@ def train_win_model() -> str:
     rf_auc = roc_auc_score(y_test, rf_proba) if len(set(y_test)) > 1 else None
     rf_acc = accuracy_score(y_test, rf_pred)
     model_agreement = float((pred == rf_pred).mean()) if len(pred) else 0.0
-    joblib.dump(rf_baseline, RF_BASELINE_MODEL_PATH)
 
     early_categorical = ["champion", "role", "diff_reference", "opponent_resolution_quality"]
     early_numeric = [col for col in EARLY_FEATURE_COLS if col not in early_categorical]
@@ -287,8 +318,6 @@ def train_win_model() -> str:
     early_auc = roc_auc_score(y_test, early_proba) if len(set(y_test)) > 1 else None
     early_acc = accuracy_score(y_test, early_pred)
 
-    joblib.dump(early_model, EARLY_MODEL_PATH)
-
     metrics = {
         "num_matches": int(len(df)),
         "train_size": int(len(train_df)),
@@ -306,19 +335,18 @@ def train_win_model() -> str:
         else "fallback_uniform",
         "feature_importance": importance_pairs[:25],
     }
-    METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    EARLY_METRICS_PATH.write_text(
-        json.dumps(
-            {
-                "num_matches": int(len(df)),
-                "train_size": int(len(train_df)),
-                "test_size": int(len(test_df)),
-                "accuracy": float(early_acc),
-                "roc_auc": float(early_auc) if early_auc is not None else None,
-                "feature_space": EARLY_FEATURE_COLS,
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
+    early_metrics = {
+        "num_matches": int(len(df)),
+        "train_size": int(len(train_df)),
+        "test_size": int(len(test_df)),
+        "accuracy": float(early_acc),
+        "roc_auc": float(early_auc) if early_auc is not None else None,
+        "feature_space": EARLY_FEATURE_COLS,
+    }
+    return TrainedModels(
+        model=model,
+        rf_baseline=rf_baseline,
+        early_model=early_model,
+        metrics=metrics,
+        early_metrics=early_metrics,
     )
-    return str(METRICS_PATH)

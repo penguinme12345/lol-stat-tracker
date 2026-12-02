@@ -14,6 +14,16 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.11", "3.13"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: tracker
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U app" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -30,5 +40,31 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
-      - name: Test
+      - name: Test (SQLite)
         run: uv run pytest -q
+
+      - name: Migrations apply cleanly and match the models (Postgres)
+        env:
+          DATABASE_URL: postgresql://app:app@localhost:5432/tracker
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Web tests (Postgres)
+        env:
+          TEST_DATABASE_URL: postgresql://app:app@localhost:5432/tracker
+        run: uv run pytest -q tests/test_web.py
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t lol-coach-tracker .
+      - name: Smoke test
+        run: |
+          docker run -d --name app -p 8000:8000 lol-coach-tracker
+          for i in $(seq 1 30); do curl -fs http://localhost:8000/health && break; sleep 2; done
+          curl -fs http://localhost:8000/health
+          curl -fs http://localhost:8000/ | grep -q "LoL Coach Tracker"
+          docker logs app

@@ -1,0 +1,266 @@
+"""FastAPI app for the hosted website: player lookup, background sync, and coaching reports.
+
+Run locally:  uv run uvicorn lol_stat_tracker.web.app:app --reload
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+from lol_stat_tracker.riot_client import (
+    PLATFORM_ROUTING,
+    RateLimiter,
+    RiotAPIError,
+    RiotClient,
+    _parse_rate_limits,
+)
+from lol_stat_tracker.web import service
+from lol_stat_tracker.web.db import Database
+from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob
+from lol_stat_tracker.web.settings import Settings, get_settings
+from lol_stat_tracker.web.worker import SyncWorker
+
+logger = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+class LookupRequest(BaseModel):
+    riot_id: str = Field(min_length=3, max_length=40, description="Riot ID as Name#TAG")
+    server: str = Field(description="Server, e.g. na1, euw1, kr, oc1")
+
+    @field_validator("server")
+    @classmethod
+    def _known_server(cls, value: str) -> str:
+        key = value.strip().lower()
+        if key not in PLATFORM_ROUTING:
+            raise ValueError(f"Unknown server. Use one of: {', '.join(sorted(PLATFORM_ROUTING))}")
+        return key
+
+
+class IpRateLimiter:
+    """Small in-memory sliding window per client IP, for abuse protection on endpoints that cost Riot calls."""
+
+    def __init__(self, limit: int, window_seconds: float = 60.0) -> None:
+        self.limit = limit
+        self.window = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> None:
+        if self.limit <= 0:
+            return
+        now = time.monotonic()
+        with self._lock:
+            hits = self._hits[key]
+            while hits and now - hits[0] > self.window:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                retry = int(self.window - (now - hits[0])) + 1
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many lookups. Wait a minute and try again.",
+                    headers={"Retry-After": str(retry)},
+                )
+            hits.append(now)
+
+
+def resolve_client_ip(request: Request, trusted_proxy_hops: int) -> str:
+    """The caller's IP for rate limiting.
+
+    Clients can put anything in X-Forwarded-For; each proxy in front of us appends the address it saw. So with N
+    trusted proxies, the Nth entry from the right is the first one a client couldn't have forged.
+    """
+    peer = request.client.host if request.client else "unknown"
+    if trusted_proxy_hops <= 0:
+        return peer
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    if len(hops) >= trusted_proxy_hops:
+        return hops[-trusted_proxy_hops]
+    return peer
+
+
+def default_client_factory(settings: Settings):
+    """One rate limiter per routing region, shared by the worker and request handlers (Riot limits per region)."""
+    limiters: dict[str, RateLimiter] = {}
+    lock = threading.Lock()
+
+    def factory(region: str) -> RiotClient:
+        if not settings.riot_api_key:
+            raise RiotAPIError("The server is missing its Riot API key.", status_code=503)
+        with lock:
+            limiter = limiters.setdefault(region, RateLimiter(_parse_rate_limits(None)))
+        return RiotClient(api_key=settings.riot_api_key, region=region, rate_limiter=limiter)
+
+    return factory
+
+
+def create_app(
+    settings: Settings | None = None,
+    db: Database | None = None,
+    client_factory: service.ClientFactory | None = None,
+    start_worker: bool | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+    db = db or Database(settings.database_url)
+    client_factory = client_factory or default_client_factory(settings)
+    worker = SyncWorker(db, client_factory, settings.sync_match_count)
+    run_worker = settings.run_worker if start_worker is None else start_worker
+    lookup_limiter = IpRateLimiter(settings.lookups_per_ip_per_minute)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        if db.engine.url.get_backend_name() == "sqlite":
+            # Local development convenience; production uses Alembic migrations.
+            database = db.engine.url.database
+            if database and database != ":memory:":
+                Path(database).parent.mkdir(parents=True, exist_ok=True)
+            db.create_all()
+        if run_worker:
+            worker.start()
+        yield
+        if run_worker:
+            worker.stop()
+
+    app = FastAPI(title="LoL Coach Tracker", version="2.0.0", lifespan=lifespan)
+    app.state.db = db
+    app.state.worker = worker
+
+    if settings.allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(settings.allowed_origins),
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+        )
+
+    def client_ip(request: Request) -> str:
+        return resolve_client_ip(request, settings.trusted_proxy_hops)
+
+    @app.exception_handler(RiotAPIError)
+    async def _riot_error(_: Request, exc: RiotAPIError) -> JSONResponse:
+        status = exc.status_code if exc.status_code in {400, 404, 503} else 502
+        if exc.status_code in {401, 403}:
+            logger.error("Riot API key rejected: %s", exc)
+            return JSONResponse(status_code=503, content={"detail": "Riot data is temporarily unavailable."})
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
+
+    @app.exception_handler(service.CooldownError)
+    async def _cooldown(_: Request, exc: service.CooldownError) -> JSONResponse:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+
+    def _player_or_404(session, puuid: str) -> Player:
+        player = session.get(Player, puuid)
+        if player is None:
+            raise HTTPException(status_code=404, detail="Player not found. Look them up first.")
+        return player
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/players")
+    def lookup_player(body: LookupRequest, request: Request) -> dict[str, Any]:
+        """Find a player by Riot ID and queue a sync of their recent games."""
+        lookup_limiter.check(client_ip(request))
+        try:
+            game_name, tag_line = service.parse_riot_id(body.riot_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        region = PLATFORM_ROUTING[body.server]
+        with db.session() as session:
+            player = service.find_player(session, body.server, game_name, tag_line)
+            if player is None:
+                player = service.upsert_player(session, client_factory(region), body.server, game_name, tag_line)
+            try:
+                job = service.enqueue_sync(session, player, settings.refresh_cooldown_seconds)
+            except service.CooldownError:
+                job = service.latest_job(session, player.puuid)
+            result = {"player": service.player_dict(player), "job": service.job_dict(session, job) if job else None}
+        worker.notify()
+        return result
+
+    @app.post("/api/players/{puuid}/refresh")
+    def refresh_player(puuid: str, request: Request) -> dict[str, Any]:
+        lookup_limiter.check(client_ip(request))
+        with db.session() as session:
+            player = _player_or_404(session, puuid)
+            job = service.enqueue_sync(session, player, settings.refresh_cooldown_seconds)
+            result = {"job": service.job_dict(session, job)}
+        worker.notify()
+        return result
+
+    @app.get("/api/players/{puuid}")
+    def get_player(puuid: str) -> dict[str, Any]:
+        with db.session() as session:
+            player = _player_or_404(session, puuid)
+            job = service.latest_job(session, puuid)
+            return {"player": service.player_dict(player), "job": service.job_dict(session, job) if job else None}
+
+    @app.get("/api/lookup/{server}/{riot_id}")
+    def find_cached_player(server: str, riot_id: str) -> dict[str, Any]:
+        """Find an already-synced player by server and Name-TAG (for shareable URLs). Never calls Riot."""
+        name, _, tag = riot_id.rpartition("-")
+        if not name or not tag:
+            raise HTTPException(status_code=422, detail="Use Name-TAG in the URL.")
+        with db.session() as session:
+            player = service.find_player(session, server.lower(), name, tag)
+            if player is None:
+                raise HTTPException(status_code=404, detail="Player not found. Look them up first.")
+            return {"player": service.player_dict(player)}
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: int) -> dict[str, Any]:
+        with db.session() as session:
+            job = session.get(SyncJob, job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="Job not found.")
+            return service.job_dict(session, job)
+
+    @app.get("/api/players/{puuid}/matches")
+    def get_matches(puuid: str, limit: int = 20) -> dict[str, Any]:
+        limit = max(1, min(limit, 100))
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            return {"matches": service.recent_matches(session, puuid, limit)}
+
+    @app.get("/api/players/{puuid}/report")
+    def get_report(puuid: str) -> dict[str, Any]:
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            report = session.get(PlayerReport, puuid)
+            if report is None:
+                raise HTTPException(status_code=404, detail="No report yet. A sync has to finish first.")
+            return {
+                "status": report.status,
+                "games_analyzed": report.games_analyzed,
+                "generated_at": report.generated_at,
+                "report": report.report,
+            }
+
+    @app.get("/legal", include_in_schema=False)
+    def legal() -> FileResponse:
+        return FileResponse(STATIC_DIR / "legal.html")
+
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app
+
+
+# Entry point for uvicorn/gunicorn: `uvicorn lol_stat_tracker.web.app:app`
+app = create_app()

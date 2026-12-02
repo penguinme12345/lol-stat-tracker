@@ -151,12 +151,18 @@ def _participant_lookup(
     return target, participant_id, None, "team_average", "low", False
 
 
-def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | None:
+_READ_FROM_DISK: Any = object()
+
+
+def _extract_row(
+    match: dict[str, Any], target_puuid: str, timeline_payload: dict[str, Any] | None = _READ_FROM_DISK
+) -> dict[str, Any] | None:
     info = match.get("info", {})
     metadata = match.get("metadata", {})
     participants = info.get("participants", [])
     match_id = metadata.get("matchId", "")
-    timeline_payload = _read_timeline(match_id)
+    if timeline_payload is _READ_FROM_DISK:
+        timeline_payload = _read_timeline(match_id)
     target, participant_id, opponent_participant_id, diff_reference, opponent_quality, opponent_found = (
         _participant_lookup(participants, target_puuid, timeline_payload=timeline_payload)
     )
@@ -266,6 +272,19 @@ def _extract_row(match: dict[str, Any], target_puuid: str) -> dict[str, Any] | N
         "clutch_index": clutch_index,
         **timeline_features,
     }
+
+
+def build_player_frame(matches: list[tuple[dict[str, Any], dict[str, Any] | None]], target_puuid: str) -> pd.DataFrame:
+    """Build the feature table for one player from (match, timeline) pairs. Unsupported games are skipped."""
+    rows = [
+        row
+        for match, timeline in matches
+        if is_supported_match(match)
+        and (row := _extract_row(match, target_puuid, timeline_payload=timeline)) is not None
+    ]
+    if not rows:
+        return pd.DataFrame()
+    return pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)
 
 
 def build_dataset() -> str:
