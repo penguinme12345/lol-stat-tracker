@@ -125,8 +125,9 @@ export interface Coaching {
       trend: "improving" | "slipping" | "steady" | null;
     };
   } | null;
-  next_up: NextHabit[];
-  deaths: DeathBreakdown | null;
+  // Absent on reports saved before these were added, until the player's next update.
+  next_up?: NextHabit[];
+  deaths?: DeathBreakdown | null;
   strengths: { stat: string; better_than_pct: number; text: string }[];
   weaknesses: { stat: string; better_than_pct: number; text: string }[];
   form: { last: number[]; wins: number; games: number; streak: number; streak_kind: "win" | "loss"; text: string };

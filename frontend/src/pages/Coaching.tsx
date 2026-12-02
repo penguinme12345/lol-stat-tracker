@@ -27,6 +27,7 @@ export function Coaching() {
     );
   }
 
+  const nextUp = coaching.next_up ?? [];
   return (
     <div className="space-y-5">
       <Card>
@@ -50,9 +51,9 @@ export function Coaching() {
         </div>
       </div>
 
-      {(coaching.next_up.length > 0 || coaching.deaths) && (
+      {(nextUp.length > 0 || coaching.deaths) && (
         <div className="grid gap-5 lg:grid-cols-2">
-          {coaching.next_up.length > 0 && <NextUpCard items={coaching.next_up} />}
+          {nextUp.length > 0 && <NextUpCard items={nextUp} />}
           {coaching.deaths && <DeathsCard deaths={coaching.deaths} />}
         </div>
       )}
@@ -109,7 +110,7 @@ function FocusCard({ focus }: { focus: CoachingData["focus"] }) {
   );
 }
 
-function NextUpCard({ items }: { items: CoachingData["next_up"] }) {
+function NextUpCard({ items }: { items: NonNullable<CoachingData["next_up"]> }) {
   return (
     <Card title="After that, work on">
       <ol className="space-y-4">
