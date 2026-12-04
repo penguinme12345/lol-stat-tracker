@@ -9,7 +9,7 @@ from datetime import UTC, timedelta
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from lol_stat_tracker.features import _extract_row, _participant_lookup, is_supported_match
@@ -22,6 +22,7 @@ from lol_stat_tracker.web import coaching_report, ml_jobs, queues
 from lol_stat_tracker.web.models import (
     FEATURE_VERSION,
     Match,
+    ParticipantGame,
     Player,
     PlayerMatch,
     PlayerReport,
@@ -196,6 +197,8 @@ def _ensure_match(session: Session, client: RiotClient, match_id: str, puuid: st
         match.payload = pack(payload)
         match.timeline = None
         match.participants_extracted = False
+        # Population rows carry the old IDs; drop them so re-extraction doesn't count the game twice.
+        session.execute(delete(ParticipantGame).where(ParticipantGame.match_id == match_id))
         fetched = True
     if match is None:
         payload = client.get_match(match_id)
