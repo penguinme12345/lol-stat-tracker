@@ -118,9 +118,10 @@ export function PlayerLayout() {
 
       <SyncBanner job={job} />
 
-      <div className="flex flex-col-reverse gap-3 border-b border-border sm:flex-row sm:items-end sm:justify-between">
-      <nav className="-mx-4 -mb-px overflow-x-auto px-4 sm:mx-0 sm:px-0" aria-label="Player sections">
-        <div className="flex min-w-max gap-5 sm:gap-7">
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-end sm:gap-6">
+      {/* The rule lives on the tab row itself and only the x axis scrolls, so no stray scrollbar appears. */}
+      <nav className="-mx-4 min-w-0 flex-1 overflow-x-auto overflow-y-hidden px-4 [scrollbar-width:none] sm:mx-0 sm:px-0" aria-label="Player sections">
+        <div className="flex min-w-max gap-4 border-b border-border lg:gap-7">
           {TABS.map((t, i) => (
             <NavLink
               key={t.label}
