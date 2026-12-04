@@ -33,7 +33,41 @@ def _database(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     db = Database(f"sqlite:///{path}")
     db.create_all()
+    _add_missing_columns(db.engine)
     return db
+
+
+def _add_missing_columns(engine) -> list[str]:
+    """Bring an older pc.db up to date: create_all makes new tables but never adds columns to existing ones.
+
+    The server uses Alembic migrations; this local file only ever gains columns, so adding them is enough.
+    Returns the "table.column" names added.
+    """
+    from sqlalchemy import inspect, text
+
+    from lol_stat_tracker.web.db import Base
+
+    inspector = inspect(engine)
+    added = []
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not inspector.has_table(table.name):
+                continue
+            have = {c["name"] for c in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in have:
+                    continue
+                ddl = f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {column.type.compile(engine.dialect)}'
+                default = getattr(column.default, "arg", None)
+                if isinstance(default, bool):
+                    ddl += f" NOT NULL DEFAULT {int(default)}"
+                elif isinstance(default, (int, float)):
+                    ddl += f" NOT NULL DEFAULT {default}"
+                elif isinstance(default, str):
+                    ddl += " NOT NULL DEFAULT '" + default.replace("'", "''") + "'"
+                conn.execute(text(ddl))
+                added.append(f"{table.name}.{column.name}")
+    return added
 
 
 def _counts(db) -> tuple[int, int]:
