@@ -183,10 +183,20 @@ def requeue_interrupted_jobs(session: Session) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _ensure_match(session: Session, client: RiotClient, match_id: str) -> tuple[Match, bool]:
-    """Return the cached match or fetch it. Timelines are only fetched for games we analyze."""
+def _ensure_match(session: Session, client: RiotClient, match_id: str, puuid: str | None = None) -> tuple[Match, bool]:
+    """Return the cached match or fetch it. Timelines are only fetched for games we analyze.
+
+    With `puuid`, a cached copy that doesn't list that player is fetched again: Riot encrypts PUUIDs per API key, so
+    games saved under an older key carry IDs the current key's player can't be matched to.
+    """
     match = session.get(Match, match_id)
     fetched = False
+    if match is not None and puuid and puuid not in _match_puuids(match):
+        payload = client.get_match(match_id)
+        match.payload = pack(payload)
+        match.timeline = None
+        match.participants_extracted = False
+        fetched = True
     if match is None:
         payload = client.get_match(match_id)
         info = payload.get("info", {})
@@ -205,6 +215,54 @@ def _ensure_match(session: Session, client: RiotClient, match_id: str) -> tuple[
         except RiotAPIError as exc:
             logger.warning("Timeline unavailable for %s: %s", match_id, exc)
     return match, fetched
+
+
+def _match_puuids(match: Match) -> set[str]:
+    payload = unpack(match.payload) or {}
+    ids = set(payload.get("metadata", {}).get("participants") or [])
+    ids |= {p.get("puuid") for p in payload.get("info", {}).get("participants", []) if p.get("puuid")}
+    return ids
+
+
+def is_stale_puuid_error(exc: RiotAPIError) -> bool:
+    """Riot answers 400 ("Exception decrypting ...") for a PUUID that was issued to a different API key."""
+    return exc.status_code == 400
+
+
+def rekey_player(session: Session, client: RiotClient, puuid: str) -> str | None:
+    """Look the player's Riot ID up again with the current key and move them to the PUUID it returns.
+
+    Their old games and report are dropped (they're rebuilt by the sync that follows); sync jobs move with them.
+    Returns the new PUUID, or None when the lookup gives back the same one (the 400 had another cause).
+    """
+    old = session.get(Player, puuid)
+    if old is None:
+        return None
+    account = client.get_account(old.game_name, old.tag_line)
+    new_puuid = account["puuid"]
+    if new_puuid == puuid:
+        return None
+    player = session.get(Player, new_puuid)
+    if player is None:
+        player = Player(puuid=new_puuid, created_at=old.created_at)
+        session.add(player)
+    player.game_name = account.get("gameName") or old.game_name
+    player.tag_line = account.get("tagLine") or old.tag_line
+    player.riot_id_key = riot_id_key(player.game_name, player.tag_line)
+    player.platform, player.region = old.platform, old.region
+    player.tier, player.division, player.lp = old.tier, old.division, old.lp
+    session.flush()
+    for job in session.scalars(select(SyncJob).where(SyncJob.puuid == puuid)).all():
+        job.puuid = new_puuid
+    # Explicit deletes: SQLite doesn't enforce ON DELETE CASCADE unless foreign keys are switched on.
+    for model in (PlayerMatch, PlayerReport):
+        for row in session.scalars(select(model).where(model.puuid == puuid)).all():
+            session.delete(row)
+    session.flush()
+    session.delete(old)
+    session.flush()
+    logger.info("Re-keyed player %s… to %s… after an API key change", puuid[:8], new_puuid[:8])
+    return new_puuid
 
 
 _RANK_UNKNOWN = object()
@@ -249,7 +307,17 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
 
     try:
         client = client_factory(region)
-        match_ids = client.get_match_ids(puuid, count=match_count)
+        try:
+            match_ids = client.get_match_ids(puuid, count=match_count)
+        except RiotAPIError as exc:
+            if not is_stale_puuid_error(exc):
+                raise
+            with session_scope() as session:
+                new_puuid = rekey_player(session, client, puuid)
+            if new_puuid is None:
+                raise
+            puuid = new_puuid
+            match_ids = client.get_match_ids(puuid, count=match_count)
         rank = _fetch_rank(client, platform, puuid)
         with session_scope() as session:
             player = session.get(Player, puuid)
@@ -267,7 +335,7 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
         new_matches = 0
         for index, match_id in enumerate(match_ids, start=1):
             with session_scope() as session:
-                match, fetched = _ensure_match(session, client, match_id)
+                match, fetched = _ensure_match(session, client, match_id, puuid)
                 # Only Ranked Solo/Duo games say anything about the Solo/Duo tier; normals and Flex stay untagged.
                 if match.rank_tier is None and tier is not None and match.queue_id == RANKED_SOLO_QUEUE_ID:
                     match.rank_tier = tier

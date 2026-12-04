@@ -49,6 +49,13 @@ export function PlayerLayout() {
     refetchInterval: (q) => (isActive(q.state.data?.job) ? 1500 : false),
   });
   const job = stateQuery.data?.job ?? null;
+
+  // The player was moved to a new ID (the site's Riot key changed and their ID had to be looked up again):
+  // find them by Riot ID once more instead of showing an error.
+  const moved = stateQuery.error instanceof ApiError && stateQuery.error.status === 404;
+  useEffect(() => {
+    if (moved) queryClient.invalidateQueries({ queryKey: ["player-by-slug", server, slug] });
+  }, [moved, queryClient, server, slug]);
   // Report is also used by the Overview tab, so this shares the same cached request.
   const report = useReport(puuid ?? "");
   const { search } = useLocation();
