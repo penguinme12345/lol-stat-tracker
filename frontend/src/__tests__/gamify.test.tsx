@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { GameTags, PlaystyleWheel } from "../components/Playstyle";
 import type { Matchup, WheelAxis } from "../lib/api";
@@ -29,8 +29,12 @@ describe("playstyle", () => {
     expect(screen.getByText("no data")).toBeTruthy();
   });
 
-  it("shows each tag's rule on hover", () => {
+  it("explains a tag when tapped", () => {
     render(<GameTags tags={[{ label: "Untouchable", tone: "good", rule: "No deaths", value: "9/0/7" }]} />);
-    expect(screen.getByText("Untouchable").getAttribute("title")).toBe("No deaths. This game: 9/0/7.");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(screen.getByText("Untouchable"));
+    const tip = screen.getByRole("tooltip");
+    expect(tip.textContent).toContain("Given when: No deaths.");
+    expect(tip.textContent).toContain("9/0/7");
   });
 });

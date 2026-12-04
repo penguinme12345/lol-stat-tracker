@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useOutletContext, useParams } from "react-router";
 import { ApiError, api, isActive, type Job, type Player, type Title } from "../lib/api";
 import { fromSlug, rankLabel, roleLabel, serverLabel, timeAgo } from "../lib/format";
-import { TitleChip } from "../components/Playstyle";
+import { ClassTip, TitleChip } from "../components/Playstyle";
+import { Tip } from "../components/Tip";
 import { Badge, ChampionBackdrop, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
 import { useMode, useQueues, useReport } from "../lib/queries";
 
@@ -120,14 +121,13 @@ export function PlayerLayout() {
             {!matchId && (mainWheel || headerTitles.length > 0) && (
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 {mainWheel && (
-                  <span
-                    className="mr-1 inline-flex items-baseline gap-1.5 rounded-sm border border-accent/40 bg-bg/70 px-2 py-1 text-[13px] backdrop-blur-sm"
-                    title={mainWheel.class.why}
-                  >
-                    <span className="font-mono text-[11px] text-muted">lv {mainWheel.level}</span>
-                    <span className="font-medium text-accent">{mainWheel.class.name}</span>
-                    <span className="font-mono text-[11px] text-faint">{roleLabel(mainWheel.role).toLowerCase()}</span>
-                  </span>
+                  <Tip content={<ClassTip wheel={mainWheel} />} className="mr-1">
+                    <span className="inline-flex items-baseline gap-1.5 rounded-sm border border-accent/40 bg-bg/70 px-2 py-1 text-[13px] backdrop-blur-sm">
+                      <span className="font-mono text-[11px] text-muted">lv {mainWheel.level}</span>
+                      <span className="font-medium text-accent">{mainWheel.class.name}</span>
+                      <span className="font-mono text-[11px] text-faint">{roleLabel(mainWheel.role).toLowerCase()}</span>
+                    </span>
+                  </Tip>
                 )}
                 {headerTitles.map((t) => (
                   <TitleChip key={t.key} title={t} />

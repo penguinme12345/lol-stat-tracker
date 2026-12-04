@@ -298,3 +298,27 @@ def test_unranked_now_and_apex_tier_per_point(env) -> None:  # noqa: F811
     assert by_id["A"]["rank"]["tier"] == "MASTER"
     assert by_id["C"]["rank"]["tier"] == "GRANDMASTER"
     assert history["current"] is None
+
+
+def test_old_reports_get_a_playstyle_without_an_update(env) -> None:  # noqa: F811
+    from lol_stat_tracker.web.models import PlayerReport
+
+    client, app, _, db = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    client.get(f"/api/players/{PUUID}/report?queue=solo")
+    with db.session() as session:
+        report = session.get(PlayerReport, PUUID)
+        body = dict(report.report)
+        body.pop("playstyle")
+        by_queue = {
+            k: {**v, "report": {x: y for x, y in v["report"].items() if x != "playstyle"}}
+            for k, v in body["by_queue"].items()
+        }
+        report.report = {**body, "by_queue": by_queue}
+    for queue in ("all", "solo"):
+        style = client.get(f"/api/players/{PUUID}/report?queue={queue}").json()["report"]["playstyle"]
+        assert style["titles"]
+    with db.session() as session:
+        stored = session.get(PlayerReport, PUUID).report
+        assert "playstyle" in stored and "playstyle" in stored["by_queue"]["solo"]["report"]

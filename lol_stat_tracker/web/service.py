@@ -501,6 +501,31 @@ def _population_comparison(session: Session, puuid: str, df: pd.DataFrame) -> di
         return None
 
 
+def ensure_playstyle(session: Session, puuid: str, queue: str, report_body: dict[str, Any]) -> dict[str, Any] | None:
+    """The playstyle for a stored report, building it now if the report was saved before playstyles existed.
+
+    Saved back into the stored report (or its per-mode copy), so it's only built once.
+    """
+    if "playstyle" in report_body:
+        return report_body["playstyle"]
+    key = queues.normalize(queue)
+    style = _jsonable(_playstyle(session, puuid, player_frame(session, puuid, None if key == queues.ALL else key)))
+    report = session.get(PlayerReport, puuid)
+    if report is not None:
+        current = dict(report.report or {})
+        if key == queues.ALL:
+            current["playstyle"] = style
+        else:
+            by_queue = dict(current.get("by_queue") or {})
+            if key in by_queue:
+                cached = dict(by_queue[key])
+                cached["report"] = {**(cached.get("report") or {}), "playstyle": style}
+                by_queue[key] = cached
+                current["by_queue"] = by_queue
+        report.report = current
+    return style
+
+
 def _playstyle(session: Session, puuid: str, df: pd.DataFrame) -> dict[str, Any] | None:
     """Playstyle wheel, class and titles (see web.playstyle). Never fails the report."""
     from lol_stat_tracker.web import playstyle, population

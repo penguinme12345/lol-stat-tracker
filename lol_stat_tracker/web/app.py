@@ -339,6 +339,10 @@ def create_app(
             generated_at = report.generated_at
             if queue != queues.ALL:
                 filtered = service.queue_report(session, puuid, queue)
+                if filtered and isinstance(filtered.get("report"), dict):
+                    body = dict(filtered["report"])
+                    body["playstyle"] = service.ensure_playstyle(session, puuid, queue, body)
+                    filtered = {**filtered, "report": body}
                 return {
                     **filtered,
                     "queue": queue,
@@ -347,6 +351,8 @@ def create_app(
                     "writeup_enabled": False,
                 }
             body = {k: v for k, v in (report.report or {}).items() if k != "by_queue"}
+            # Reports saved before the playstyle wheel existed get it now instead of at the next update.
+            body["playstyle"] = service.ensure_playstyle(session, puuid, queues.ALL, body)
             return {
                 "status": report.status,
                 "games_analyzed": report.games_analyzed,

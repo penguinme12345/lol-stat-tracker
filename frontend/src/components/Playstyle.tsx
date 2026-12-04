@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { GameTag, Playstyle, Title, Wheel, WheelAxis } from "../lib/api";
 import { featureLabel, ordinal, roleLabel, statValue, tierLabel } from "../lib/format";
+import { Tip, TipBody } from "./Tip";
 import { cx } from "./ui";
 
 const GRADE_TONE: Record<string, string> = {
@@ -9,15 +10,6 @@ const GRADE_TONE: Record<string, string> = {
   B: "text-text",
   C: "text-muted",
   D: "text-loss",
-};
-
-// Written out in full so Tailwind sees the class names.
-const GRADE_FILL: Record<string, string> = {
-  S: "fill-legendary",
-  A: "fill-accent",
-  B: "fill-text",
-  C: "fill-muted",
-  D: "fill-loss",
 };
 
 const PCT_STATS = new Set(["kill_participation", "dragon_participation_rate", "turret_participation_rate", "kill_share"]);
@@ -39,7 +31,8 @@ export function PlaystyleWheel({ axes, size = 420 }: { axes: WheelAxis[]; size?:
   const ring = (value: number) => axes.map((_, i) => at(i, value).join(",")).join(" ");
   const shape = axes.map((a, i) => at(i, Math.max(4, a.score ?? 0)).join(",")).join(" ");
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="mx-auto w-full max-w-[440px]" role="img" aria-label="Playstyle wheel">
+    <div className="relative mx-auto w-full max-w-[440px]">
+    <svg viewBox={`0 0 ${size} ${size}`} className="w-full" role="img" aria-label="Playstyle wheel">
       {[100, 75, 25].map((v) => (
         <polygon key={v} points={ring(v)} fill={v === 100 ? "var(--color-surface-2)" : "none"} stroke="var(--color-border)" strokeWidth={1} />
       ))}
@@ -54,31 +47,76 @@ export function PlaystyleWheel({ axes, size = 420 }: { axes: WheelAxis[]; size?:
         const [x, y] = at(i, Math.max(4, a.score));
         return <circle key={a.key} cx={x} cy={y} r={3} fill="var(--color-accent)" />;
       })}
-      {axes.map((a, i) => {
-        const [x, y] = at(i, 122);
-        const anchor = Math.abs(x - cx0) < 4 ? "middle" : x > cx0 ? "start" : "end";
-        return (
-          <g key={a.key}>
-            <text x={x} y={y - 3} textAnchor={anchor} className="fill-muted font-mono" fontSize={12}>
-              {a.label.toLowerCase()}
-            </text>
-            <text
-              x={x}
-              y={y + 13}
-              textAnchor={anchor}
-              className={cx("font-mono", a.grade ? GRADE_FILL[a.grade] : "fill-faint")}
-              fontSize={14}
-              fontWeight={500}
-            >
-              {a.grade ? `${a.grade} · ${Math.round(a.score!)}` : "no data"}
-            </text>
-          </g>
-        );
-      })}
       <text x={at(0, 50)[0] + 4} y={at(0, 50)[1] - 3} className="fill-faint font-mono" fontSize={9}>
         50
       </text>
     </svg>
+      {/* Spoke labels are HTML so each one can explain itself on hover or tap. */}
+      {axes.map((a, i) => {
+        const [x, y] = at(i, 122);
+        const side = Math.abs(x - cx0) < 4 ? "-translate-x-1/2" : x > cx0 ? "" : "-translate-x-full";
+        return (
+          <div
+            key={a.key}
+            className={cx("absolute -translate-y-1/2", side, x < cx0 - 4 && "text-right", Math.abs(x - cx0) < 4 && "text-center")}
+            style={{ left: `${(x / size) * 100}%`, top: `${(y / size) * 100}%` }}
+          >
+            <Tip content={<AxisTip axis={a} />}>
+              <span className="block font-mono leading-tight">
+                <span className="block text-[11px] text-muted underline decoration-dotted decoration-faint underline-offset-2 sm:text-xs">
+                  {a.label.toLowerCase()}
+                </span>
+                <span className={cx("block text-xs font-medium sm:text-sm", a.grade ? GRADE_TONE[a.grade] : "text-faint")}>
+                  {a.grade ? `${a.grade} · ${Math.round(a.score!)}` : "no data"}
+                </span>
+              </span>
+            </Tip>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ClassTip({ wheel }: { wheel: Wheel }) {
+  const best = [...wheel.axes].filter((a) => a.score != null).sort((a, b) => b.score! - a.score!);
+  return (
+    <TipBody
+      title={wheel.class.name}
+      kicker={`${roleLabel(wheel.role).toLowerCase()} · lv ${wheel.level}`}
+      what={
+        <>
+          Your class comes from your best wheel spoke and the word before it from your second best. {wheel.class.why}
+        </>
+      }
+      rows={[
+        ...best.slice(0, 3).map((a) => [a.label.toLowerCase(), `${a.grade} · ${Math.round(a.score!)}`] as [string, string]),
+        ["level", `${wheel.level} = average of all spokes`],
+      ]}
+      note={`Compared with ${roleLabel(wheel.role).toLowerCase()} players ${wheel.exact_tier ? `in ${tierLabel(wheel.tier).toLowerCase()}` : "at all ranks"}, from your ${wheel.games} games in the role.`}
+    />
+  );
+}
+
+function AxisTip({ axis }: { axis: WheelAxis }) {
+  return (
+    <TipBody
+      title={axis.label}
+      kicker={axis.grade ? `grade ${axis.grade} · ${Math.round(axis.score!)}/100` : "no data yet"}
+      what={
+        <>
+          {axis.blurb} The score is the share of players in your role at your rank you beat, averaged over these stats. 50 is
+          typical.
+        </>
+      }
+      rows={axis.stats.map((s) => [
+        featureLabel(s.stat).toLowerCase(),
+        <>
+          you {fmtStat(s.stat, s.you)} · typical {fmtStat(s.stat, s.median)} · beat {Math.round(s.better_than_pct)}%
+        </>,
+      ])}
+      note={axis.stats.length ? "S 85+ · A 70+ · B 50+ · C 30+ · D under 30" : "This server's comparison data doesn't have this stat yet."}
+    />
   );
 }
 
@@ -128,7 +166,11 @@ export function PlaystyleCard({ playstyle }: { playstyle: Playstyle }) {
         <div className="flex items-baseline gap-3">
           <span className="font-mono text-[11px] text-muted">lv</span>
           <span className="tabular text-4xl font-medium tracking-tight">{wheel.level}</span>
-          <span className="text-xl font-medium tracking-tight text-accent">{wheel.class.name}</span>
+          <Tip content={<ClassTip wheel={wheel} />}>
+            <span className="text-xl font-medium tracking-tight text-accent underline decoration-dotted decoration-accent/40 underline-offset-4">
+              {wheel.class.name}
+            </span>
+          </Tip>
         </div>
         <p className="mt-1 text-sm text-muted">{wheel.class.why} Level is the average of the scores below.</p>
         <ul className="mt-4 divide-y divide-border border-y border-border">
@@ -185,18 +227,40 @@ export function titleStyle(t: Title) {
   return RARITY_STYLE[t.rarity ?? "common"];
 }
 
+const KIND_NOTE = {
+  skill: "A strength: you clear this bar.",
+  quirk: "A habit, not good or bad on its own.",
+  curse: "A weakness worth fixing. It goes away once you're back under the bar.",
+} as const;
+
+export function TitleTip({ title }: { title: Title }) {
+  return (
+    <TipBody
+      title={title.name}
+      kicker={title.earned ? (title.kind === "skill" ? title.rarity : title.kind) : "locked"}
+      what={title.rule}
+      rows={[
+        ["you", title.value],
+        ["status", title.earned ? "earned" : title.progress != null && title.kind === "skill" ? `${Math.round(title.progress * 100)}% of the way` : "not earned"],
+      ]}
+      note={KIND_NOTE[title.kind]}
+    />
+  );
+}
+
 export function TitleChip({ title, size = "md" }: { title: Title; size?: "sm" | "md" }) {
   return (
-    <span
-      title={`${title.rule}. You: ${title.value}.`}
-      className={cx(
-        "inline-flex items-center rounded-sm border font-medium",
-        size === "sm" ? "px-1.5 py-0.5 text-xs" : "px-2 py-1 text-[13px]",
-        titleStyle(title),
-      )}
-    >
-      {title.name}
-    </span>
+    <Tip content={<TitleTip title={title} />}>
+      <span
+        className={cx(
+          "inline-flex items-center rounded-sm border font-medium",
+          size === "sm" ? "px-1.5 py-0.5 text-xs" : "px-2 py-1 text-[13px]",
+          titleStyle(title),
+        )}
+      >
+        {title.name}
+      </span>
+    </Tip>
   );
 }
 
@@ -221,7 +285,13 @@ export function TitleCodex({ titles }: { titles: Title[] }) {
         {[...earned, ...(showLocked ? locked : [])].map((t) => (
           <li key={t.key} className={cx("rounded-sm border p-3", t.earned ? "border-border-strong" : "border-dashed border-border opacity-80")}>
             <div className="flex items-center justify-between gap-2">
-              {t.earned ? <TitleChip title={t} size="sm" /> : <span className="text-sm text-muted">{t.name}</span>}
+              {t.earned ? (
+                <TitleChip title={t} size="sm" />
+              ) : (
+                <Tip content={<TitleTip title={t} />}>
+                  <span className="text-sm text-muted underline decoration-dotted decoration-faint underline-offset-2">{t.name}</span>
+                </Tip>
+              )}
               <span className="font-mono text-[10px] lowercase text-faint">
                 {t.earned ? `${t.rarity && t.kind === "skill" ? t.rarity : KIND_LABEL[t.kind]}` : "locked"}
               </span>
@@ -254,13 +324,19 @@ export function GameTags({ tags, className }: { tags: GameTag[]; className?: str
   return (
     <div className={cx("flex flex-wrap gap-1.5", className)}>
       {tags.map((t) => (
-        <span
+        <Tip
           key={t.label}
-          title={`${t.rule}. This game: ${t.value}.`}
-          className={cx("rounded-sm border bg-bg/40 px-1.5 py-0.5 text-[11px] leading-tight", TAG_TONE[t.tone])}
+          content={
+            <TipBody
+              title={t.label}
+              kicker={{ good: "highlight", bad: "watch out", neutral: "note" }[t.tone]}
+              what={`Given when: ${t.rule}.`}
+              rows={[["this game", t.value]]}
+            />
+          }
         >
-          {t.label}
-        </span>
+          <span className={cx("rounded-sm border bg-bg/40 px-1.5 py-0.5 text-[11px] leading-tight", TAG_TONE[t.tone])}>{t.label}</span>
+        </Tip>
       ))}
     </div>
   );
