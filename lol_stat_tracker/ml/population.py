@@ -55,6 +55,9 @@ BENCHMARK_STATS: dict[str, int] = {
     "dragon_participation_rate": 1,
     "turret_participation_rate": 1,
 }
+# Benchmarked for the playstyle wheel's Aggression axis only, so coaching and the performance score don't change.
+# Benchmarks trained before these were added simply lack them, and the wheel leaves that axis empty.
+WHEEL_ONLY_STATS: dict[str, int] = {"solo_kills": 1, "kill_share": 1}
 # How a player dies (see timeline.death_patterns). Most games have none of each, so these are compared as averages
 # per game instead of percentiles. "deaths" is here for the share of deaths each pattern explains.
 DEATH_PATTERN_STATS = (
@@ -185,7 +188,7 @@ def build_benchmarks(frame: pd.DataFrame) -> dict[str, Any]:
             if len(rows) < MIN_BENCHMARK_ROWS:
                 continue
             stats = {}
-            for stat in BENCHMARK_STATS:
+            for stat in {**BENCHMARK_STATS, **WHEEL_ONLY_STATS}:
                 if stat not in rows.columns:
                     continue
                 values = pd.to_numeric(rows[stat], errors="coerce").dropna().to_numpy()
@@ -222,7 +225,11 @@ def informative(quantiles: list[float]) -> bool:
 
 
 def compare_player(
-    benchmarks: dict[str, Any], player_games: pd.DataFrame, role: str, tier: str | None
+    benchmarks: dict[str, Any],
+    player_games: pd.DataFrame,
+    role: str,
+    tier: str | None,
+    stats: dict[str, int] | None = None,
 ) -> dict[str, Any] | None:
     """The player's averages in their main role against the closest benchmark bucket."""
     buckets = benchmarks.get("buckets", {})
@@ -232,7 +239,7 @@ def compare_player(
     if bucket is None or games.empty:
         return None
     rows = []
-    for stat, direction in BENCHMARK_STATS.items():
+    for stat, direction in (stats or BENCHMARK_STATS).items():
         quantiles = bucket["quantiles"].get(stat)
         if quantiles is None or stat not in games or not informative(quantiles):
             continue

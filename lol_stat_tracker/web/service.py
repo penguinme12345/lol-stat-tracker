@@ -18,7 +18,7 @@ from lol_stat_tracker.jsonsafe import jsonable as _jsonable
 from lol_stat_tracker.ml import winprob
 from lol_stat_tracker.riot_client import RANKED_SOLO_QUEUE_ID, RiotAPIError, RiotClient, solo_rank
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
-from lol_stat_tracker.web import coaching_report, ml_jobs, queues
+from lol_stat_tracker.web import coaching_report, lp, ml_jobs, queues
 from lol_stat_tracker.web.models import (
     FEATURE_VERSION,
     Match,
@@ -26,6 +26,7 @@ from lol_stat_tracker.web.models import (
     Player,
     PlayerMatch,
     PlayerReport,
+    RankSnapshot,
     SyncJob,
     pack,
     unpack,
@@ -258,7 +259,7 @@ def rekey_player(session: Session, client: RiotClient, puuid: str) -> str | None
     for job in session.scalars(select(SyncJob).where(SyncJob.puuid == puuid)).all():
         job.puuid = new_puuid
     # Explicit deletes: SQLite doesn't enforce ON DELETE CASCADE unless foreign keys are switched on.
-    for model in (PlayerMatch, PlayerReport):
+    for model in (PlayerMatch, PlayerReport, RankSnapshot):
         for row in session.scalars(select(model).where(model.puuid == puuid)).all():
             session.delete(row)
     session.flush()
@@ -354,6 +355,9 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
             job = session.get(SyncJob, job_id)
             job.message = "Analyzing your games"
         with session_scope() as session:
+            if rank is not _RANK_UNKNOWN:
+                # After the games are stored, so the snapshot knows which games came before it.
+                lp.record_snapshot(session, puuid, rank)
             build_report(session, puuid)
             player = session.get(Player, puuid)
             player.last_synced_at = utcnow()
@@ -394,6 +398,7 @@ def player_frame(session: Session, puuid: str, queue: str | None = None) -> pd.D
 def report_payload(session: Session, puuid: str, df: pd.DataFrame) -> tuple[str, dict[str, Any]]:
     """(status, report) for a set of games: everything the Overview, Trends and Coaching pages show."""
     comparison = _population_comparison(session, puuid, df)
+    style = _playstyle(session, puuid, df)
     if len(df) < MIN_MATCHES_TO_TRAIN:
         evidence = {
             "reliability": "low",
@@ -410,6 +415,7 @@ def report_payload(session: Session, puuid: str, df: pd.DataFrame) -> tuple[str,
             "coaching": coaching,
             "explanations": explanations,
             "basics": _basic_stats(df),
+            "playstyle": style,
             "weekly": weekly_summary(df, {}) if not df.empty else None,
         }
 
@@ -417,6 +423,7 @@ def report_payload(session: Session, puuid: str, df: pd.DataFrame) -> tuple[str,
     coaching, explanations = coaching_report.build(session, df, trained, comparison, model_evidence(trained.metrics))
     return "ready", {
         "basics": _basic_stats(df),
+        "playstyle": style,
         "population": comparison,
         "coaching": coaching,
         "explanations": explanations,
@@ -494,6 +501,19 @@ def _population_comparison(session: Session, puuid: str, df: pd.DataFrame) -> di
         return None
 
 
+def _playstyle(session: Session, puuid: str, df: pd.DataFrame) -> dict[str, Any] | None:
+    """Playstyle wheel, class and titles (see web.playstyle). Never fails the report."""
+    from lol_stat_tracker.web import playstyle, population
+
+    try:
+        with session.no_autoflush:
+            player = session.get(Player, puuid)
+            return playstyle.build(df, population.load_benchmarks(session), player.tier if player else None)
+    except Exception:
+        logger.exception("Playstyle failed for %s", puuid[:8])
+        return None
+
+
 def model_evidence(metrics: dict[str, Any]) -> dict[str, Any]:
     """What the coaching is based on, in a shape the UI can show next to every model-driven number."""
     evaluation = metrics.get("evaluation") or {}
@@ -557,7 +577,11 @@ def recent_matches(session: Session, puuid: str, limit: int = 20, queue: str | N
         "gold_diff_15",
         "deaths_before_15",
     )
-    return [{k: (link.features or {}).get(k) for k in keys} for link in links]
+    from lol_stat_tracker.web import game_tags
+
+    return [
+        {**{k: (link.features or {}).get(k) for k in keys}, "tags": game_tags.tags(link.features)} for link in links
+    ]
 
 
 # Champions with fewer games than this are not tagged comfort/needs practice.
@@ -890,3 +914,96 @@ def throws(session: Session, puuid: str, games: int = 20, queue: str | None = No
             "per_game": per_game,
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Matchup pool
+# ---------------------------------------------------------------------------
+
+
+def _opponent_champion(payload: dict[str, Any], opponent_id: int) -> str | None:
+    for p in (payload.get("info") or {}).get("participants", []):
+        if int(p.get("participantId", 0) or 0) == opponent_id:
+            return p.get("championName") or None
+    return None
+
+
+def matchup_pool(
+    session: Session, puuid: str, queue: str | None = None, role: str | None = None, lp: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Your record and averages against each lane opponent champion. Role is your role in the game.
+
+    The opponent is the enemy in your role; in games where nobody shared your role it's a best guess (closest CS at
+    10 minutes) and the game is counted as `estimated`. `lp` maps match_id -> {"lp": change, "estimated": bool}.
+    """
+    query = (
+        select(PlayerMatch.features, Match.payload)
+        .join(Match, Match.match_id == PlayerMatch.match_id)
+        .where(PlayerMatch.puuid == puuid, PlayerMatch.supported.is_(True), PlayerMatch.features.is_not(None))
+    )
+    wanted = queues.queue_ids(queue)
+    if wanted is not None:
+        query = query.where(Match.queue_id.in_(sorted(wanted)))
+    rows = []
+    roles: dict[str, int] = {}
+    for features, blob in session.execute(query).all():
+        f = features or {}
+        game_role = str(f.get("role") or "UNKNOWN")
+        roles[game_role] = roles.get(game_role, 0) + 1
+        if role and game_role != role:
+            continue
+        opponent_id = int(f.get("opponent_participant_id_used") or 0)
+        if not opponent_id:
+            continue
+        champ = _opponent_champion(unpack(blob) or {}, opponent_id)
+        if not champ:
+            continue
+        rows.append({**f, "opponent": champ, "_estimated": f.get("diff_reference") != "role_match"})
+    if not rows:
+        return {"matchups": [], "roles": _role_list(roles), "games": 0}
+
+    df = pd.DataFrame(rows)
+    out = []
+    for champ, g in df.groupby("opponent"):
+        games = int(len(g))
+        kills, deaths, assists = (
+            float(pd.to_numeric(g[c], errors="coerce").mean()) for c in ("kills", "deaths", "assists")
+        )
+        lp_values = [lp[m] for m in g["match_id"] if lp and m in lp]
+
+        def mean(col: str, g=g) -> float | None:
+            if col not in g:
+                return None
+            values = pd.to_numeric(g[col], errors="coerce").dropna()
+            return float(values.mean()) if len(values) else None
+
+        out.append(
+            {
+                "opponent": str(champ),
+                "games": games,
+                "wins": int(g["win"].sum()),
+                "win_rate": float(g["win"].mean()),
+                "kills": kills,
+                "deaths": deaths,
+                "assists": assists,
+                "kda": (kills + assists) / max(deaths, 1.0),
+                "cs_per_min": mean("cs_per_min"),
+                "damage_per_min": mean("damage_per_min"),
+                "kill_participation": mean("kill_participation"),
+                "cs_diff_15": mean("cs_diff_15"),
+                "gold_diff_15": mean("gold_diff_15"),
+                "estimated_games": int(g["_estimated"].sum()),
+                "lp": sum(v["lp"] for v in lp_values) if lp_values else None,
+                "lp_games": len(lp_values),
+                "lp_estimated": any(v["estimated"] for v in lp_values),
+                "your_champions": {str(k): int(v) for k, v in g["champion"].value_counts().head(3).items()},
+                "match_ids": [str(m) for m in g.sort_values("timestamp", ascending=False)["match_id"].head(5).tolist()],
+            }
+        )
+    out.sort(key=lambda r: (-r["games"], -r["win_rate"], r["opponent"]))
+    return _jsonable({"matchups": out, "roles": _role_list(roles), "games": int(len(df))})
+
+
+def _role_list(counts: dict[str, int]) -> list[dict[str, Any]]:
+    order = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
+    return [{"role": r, "games": counts[r]} for r in sorted(counts, key=lambda r: order.index(r) if r in order else 9)]

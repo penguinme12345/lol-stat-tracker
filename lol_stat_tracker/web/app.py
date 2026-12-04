@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from lol_stat_tracker.jsonsafe import jsonable
 from lol_stat_tracker.ml import bundle
 from lol_stat_tracker.riot_client import (
     PLATFORM_ROUTING,
@@ -27,7 +28,7 @@ from lol_stat_tracker.riot_client import (
     RiotClient,
     _parse_rate_limits,
 )
-from lol_stat_tracker.web import queues, service, writeup
+from lol_stat_tracker.web import lp, queues, service, writeup
 from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
 from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob, utcnow
@@ -271,7 +272,11 @@ def create_app(
         queue = _queue_or_422(queue)
         with db.session() as session:
             _player_or_404(session, puuid)
-            return {"matches": service.recent_matches(session, puuid, limit, queue)}
+            matches = service.recent_matches(session, puuid, limit, queue)
+            lp_by_match = lp.per_match(lp.history(session, puuid, opponents=False))
+            for m in matches:
+                m["lp"] = lp_by_match.get(m["match_id"])
+            return {"matches": matches}
 
     @app.get("/api/players/{puuid}/champions")
     def get_champions(puuid: str, queue: str = queues.ALL) -> dict[str, Any]:
@@ -295,6 +300,23 @@ def create_app(
         with db.session() as session:
             _player_or_404(session, puuid)
             return service.throws(session, puuid, games, queue)
+
+    @app.get("/api/players/{puuid}/matchups")
+    def get_matchups(puuid: str, queue: str = queues.ALL, role: str | None = None) -> dict[str, Any]:
+        """Record and averages against each lane opponent champion, for one game mode and (optionally) one role."""
+        queue = _queue_or_422(queue)
+        role = (role or "").upper() or None
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            lp_by_match = lp.per_match(lp.history(session, puuid, opponents=False))
+            return service.matchup_pool(session, puuid, queue, role, lp_by_match)
+
+    @app.get("/api/players/{puuid}/lp")
+    def get_lp(puuid: str) -> dict[str, Any]:
+        """Ranked Solo/Duo LP per game, from rank snapshots taken at each update (see web.lp for what's exact)."""
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            return jsonable(lp.history(session, puuid))
 
     @app.get("/api/players/{puuid}/matches/{match_id}")
     def get_match_detail(puuid: str, match_id: str) -> dict[str, Any]:

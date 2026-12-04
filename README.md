@@ -38,13 +38,23 @@ How it works:
 - **API:** `POST /api/players` (lookup + queue sync), `GET /api/jobs/{id}` (progress, queue position),
   `GET /api/players/{puuid}/report`, `GET /api/players/{puuid}/matches`, `GET /api/players/{puuid}/matches/{match_id}`,
   `GET /api/players/{puuid}/champions`, `GET /api/players/{puuid}/queues` (game modes the player has games in),
-  `GET /api/players/{puuid}/throws` (costliest plays across recent games), `POST /api/players/{puuid}/refresh`.
+  `GET /api/players/{puuid}/throws` (costliest plays across recent games), `GET /api/players/{puuid}/matchups`
+  (record vs each lane opponent, `?role=MIDDLE`), `GET /api/players/{puuid}/lp` (Ranked Solo LP per game, from rank
+  snapshots saved at each sync), `POST /api/players/{puuid}/refresh`.
   The report, matches, champions and throws endpoints take `?queue=solo|flex|ranked|draft|blind|quickplay` to
   filter by game mode.
   Interactive docs at `/docs`.
 - **Worker:** a background thread runs one sync at a time, which keeps all users inside one Riot key's rate limit.
   Matches are stored once (compressed) and reused for every player in them. Timelines are only downloaded for
   Summoner's Rift games.
+- **Playstyle and titles:** the report's `playstyle` scores eight axes (Firepower, Aggression, Laning, Farming,
+  Vision, Objectives, Teamwork, Survival) as "better than X% of players in your role at your rank" from the shared
+  benchmarks, names an RPG class from the two best, and lists every title with its rule and the player's number
+  (`web/playstyle.py`). Match rows carry per-game tags, each tied to one stat and a fixed bar (`web/game_tags.py`).
+  The Aggression axis needs benchmarks trained after it was added: retrain on the PC and commit the bundle.
+- **LP history:** Riot doesn't give LP per game, so each sync saves a rank snapshot. Games between two snapshots get
+  the exact change (one game) or a split of a known total (several); games before the first snapshot are estimated
+  and marked so (`web/lp.py`).
 - **Abuse protection:** per-IP lookup limit, a refresh cooldown per player, and duplicate syncs are merged.
 - **Database:** SQLite locally, Postgres in production (`DATABASE_URL`). Schema changes go through Alembic:
   `uv run alembic upgrade head`; after changing models, `uv run alembic revision --autogenerate -m "..."`.
