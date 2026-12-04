@@ -214,3 +214,111 @@ def test_unchanged_rank_adds_no_snapshot(env) -> None:  # noqa: F811
     run_worker(app)
     with db.session() as session:
         assert session.query(RankSnapshot).count() == 1
+
+
+def test_split_shares_are_whole_and_add_up() -> None:
+    assert lp._whole([1.5, 1.5], 3) in ([2, 1], [1, 2])
+    assert sum(lp._whole([21.4, -18.7, 21.4, -18.7], 5)) == 5
+
+
+def _seed_history(db, snaps: list[dict], game_ends: list[tuple[str, int, bool]]):
+    """Player with Ranked Solo games (match_id, end_ms, win) and the given snapshots, straight into the database."""
+    from datetime import UTC, datetime
+
+    from lol_stat_tracker.web.models import Match, PlayerMatch
+
+    with db.session() as session:
+        session.add(
+            Player(
+                puuid=PUUID,
+                game_name="T",
+                tag_line="NA1",
+                riot_id_key="t#na1",
+                platform="na1",
+                region="americas",
+                tier=snaps[-1]["tier"] if snaps[-1].get("ranked", True) else None,
+            )
+        )
+        session.flush()
+        for match_id, end, win in game_ends:
+            session.add(Match(match_id=match_id, region="americas", queue_id=420, game_end_ms=end, payload=b""))
+            session.flush()
+            session.add(
+                PlayerMatch(puuid=PUUID, match_id=match_id, game_end_ms=end, supported=True, features={"win": int(win)})
+            )
+        for i, snap in enumerate(snaps):
+            fields = {k: v for k, v in snap.items() if k != "ranked"}
+            session.add(RankSnapshot(puuid=PUUID, taken_at=datetime(2026, 1, 1 + i, tzinfo=UTC), **fields))
+
+
+def test_season_reset_starts_a_new_baseline(env) -> None:  # noqa: F811
+    _, _, _, db = env
+    _seed_history(
+        db,
+        [
+            {"last_game_end_ms": 10, "tier": "GOLD", "division": "I", "lp": 80, "wins": 100, "losses": 90},
+            # New season: counters reset, placed in Silver after two games.
+            {"last_game_end_ms": 30, "tier": "SILVER", "division": "II", "lp": 10, "wins": 1, "losses": 1},
+            {"last_game_end_ms": 40, "tier": "SILVER", "division": "II", "lp": 32, "wins": 2, "losses": 1},
+        ],
+        [("A", 10, True), ("B", 20, True), ("C", 30, False), ("D", 40, True)],
+    )
+    with db.session() as session:
+        history = lp.history(session, PUUID, opponents=False)
+    by_id = {p["match_id"]: p for p in history["points"]}
+    assert by_id["B"]["kind"] == by_id["C"]["kind"] == "estimated"  # placements aren't charged the rank drop
+    assert abs(by_id["B"]["lp_change"]) < 50 and abs(by_id["C"]["lp_change"]) < 50
+    assert by_id["C"]["rank"] == {"tier": "SILVER", "division": "II", "lp": 10}
+    assert by_id["D"]["kind"] == "exact" and by_id["D"]["lp_change"] == 22
+
+
+def test_unranked_now_and_apex_tier_per_point(env) -> None:  # noqa: F811
+    _, _, _, db = env
+    _seed_history(
+        db,
+        [
+            {"last_game_end_ms": 10, "tier": "MASTER", "division": None, "lp": 150, "wins": 50, "losses": 40},
+            {"last_game_end_ms": 20, "tier": "GRANDMASTER", "division": None, "lp": 420, "wins": 51, "losses": 40},
+            {"last_game_end_ms": 30, "tier": "GRANDMASTER", "division": None, "lp": 450, "wins": 52, "losses": 40},
+            {
+                "ranked": False,
+                "last_game_end_ms": 30,
+                "tier": "GRANDMASTER",
+                "division": None,
+                "lp": 450,
+                "wins": 52,
+                "losses": 40,
+            },
+        ],
+        [("A", 10, True), ("B", 20, True), ("C", 30, True)],
+    )
+    with db.session() as session:
+        history = lp.history(session, PUUID, opponents=False)
+    by_id = {p["match_id"]: p for p in history["points"]}
+    assert by_id["A"]["rank"]["tier"] == "MASTER"
+    assert by_id["C"]["rank"]["tier"] == "GRANDMASTER"
+    assert history["current"] is None
+
+
+def test_old_reports_get_a_playstyle_without_an_update(env) -> None:  # noqa: F811
+    from lol_stat_tracker.web.models import PlayerReport
+
+    client, app, _, db = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    client.get(f"/api/players/{PUUID}/report?queue=solo")
+    with db.session() as session:
+        report = session.get(PlayerReport, PUUID)
+        body = dict(report.report)
+        body.pop("playstyle")
+        by_queue = {
+            k: {**v, "report": {x: y for x, y in v["report"].items() if x != "playstyle"}}
+            for k, v in body["by_queue"].items()
+        }
+        report.report = {**body, "by_queue": by_queue}
+    for queue in ("all", "solo"):
+        style = client.get(f"/api/players/{PUUID}/report?queue={queue}").json()["report"]["playstyle"]
+        assert style["titles"]
+    with db.session() as session:
+        stored = session.get(PlayerReport, PUUID).report
+        assert "playstyle" in stored and "playstyle" in stored["by_queue"]["solo"]["report"]

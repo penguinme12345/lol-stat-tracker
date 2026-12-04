@@ -13,13 +13,14 @@ Every point says which of the three it is, and the site draws estimated stretche
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lol_stat_tracker.riot_client import APEX_TIERS, DIVISIONS, RANKED_SOLO_QUEUE_ID, TIERS
-from lol_stat_tracker.web.models import Match, PlayerMatch, RankSnapshot, unpack, utcnow
+from lol_stat_tracker.web.models import Match, Player, PlayerMatch, RankSnapshot, unpack, utcnow
 
 # Used for estimates until the player has this many exact wins and losses to measure from.
 TYPICAL_GAIN = 20
@@ -151,84 +152,113 @@ def _split(games: list[dict[str, Any]], total: int, gain: float, loss: float) ->
     return [total / len(games)] * len(games)
 
 
+def _whole(changes: list[float], total: int) -> list[int]:
+    """Round each share to whole LP so they still add up to the known total (largest remainders get the extra)."""
+    floors = [math.floor(c) for c in changes]
+    extra = total - sum(floors)
+    order = sorted(range(len(changes)), key=lambda i: changes[i] - floors[i], reverse=True)
+    for i in order[: max(0, extra)]:
+        floors[i] += 1
+    return floors
+
+
 def history(session: Session, puuid: str, opponents: bool = True) -> dict[str, Any]:
     """LP per Ranked Solo game. `opponents=False` skips reading each game's opponent (faster, for other pages)."""
     snaps = session.scalars(select(RankSnapshot).where(RankSnapshot.puuid == puuid).order_by(RankSnapshot.id)).all()
     games = _solo_games(session, puuid, opponents)
+    player = session.get(Player, puuid)
+    # The player row keeps the rank from the latest sync and is cleared when Riot says unranked.
+    ranked_now = player is not None and player.tier is not None
     if not snaps:
         return {"available": False, "reason": "no_rank", "games": len(games)}
 
-    apex = next((s.tier for s in reversed(snaps) if s.tier in APEX_TIERS), None)
     value_of = {s.id: ladder_value(s.tier, s.division, s.lp) for s in snaps}
-    changes: dict[str, tuple[float, str]] = {}  # match_id -> (lp change, exact | split | estimated)
+    changes: dict[str, tuple[float, str]] = {}  # match_id -> (lp change, exact | split)
+
+    def between(a: RankSnapshot, b: RankSnapshot) -> list[dict[str, Any]]:
+        return [g for g in games if a.last_game_end_ms < g["game_end_ms"] <= b.last_game_end_ms]
+
+    def is_reset(a: RankSnapshot, b: RankSnapshot) -> bool:
+        """A new season: the win and loss counters went back down, so the rank change isn't LP from these games."""
+        return b.wins + b.losses < a.wins + a.losses
 
     # Between snapshots: the change is known; per game it's exact for one game, otherwise split.
-    pending: list[tuple[list[dict[str, Any]], int, bool]] = []
+    pending: list[tuple[list[dict[str, Any]], int]] = []
     for a, b in zip(snaps, snaps[1:], strict=False):
-        between = [g for g in games if a.last_game_end_ms < g["game_end_ms"] <= b.last_game_end_ms]
+        games_ab = between(a, b)
+        if not games_ab or is_reset(a, b):
+            continue
         played = (b.wins + b.losses) - (a.wins + a.losses)
         total = value_of[b.id] - value_of[a.id]
-        if not between:
-            continue
-        if len(between) == 1 and played == 1:
-            changes[between[0]["match_id"]] = (float(total), "exact")
+        if len(games_ab) == 1 and played == 1:
+            changes[games_ab[0]["match_id"]] = (float(total), "exact")
         else:
-            pending.append((between, total, played == len(between)))
+            pending.append((games_ab, total))
 
-    exact_wins = [c for m, (c, k) in changes.items() if k == "exact" and c > 0]
-    exact_losses = [-c for m, (c, k) in changes.items() if k == "exact" and c < 0]
+    exact_wins = [c for c, k in changes.values() if k == "exact" and c > 0]
+    exact_losses = [-c for c, k in changes.values() if k == "exact" and c < 0]
     measured = len(exact_wins) >= MIN_EXACT_TO_MEASURE and len(exact_losses) >= MIN_EXACT_TO_MEASURE
     gain = sum(exact_wins) / len(exact_wins) if measured else TYPICAL_GAIN
     loss = sum(exact_losses) / len(exact_losses) if measured else TYPICAL_LOSS
-    for between, total, _counts_match in pending:
-        for g, change in zip(between, _split(between, total, gain, loss), strict=True):
+    for games_ab, total in pending:
+        for g, change in zip(games_ab, _whole(_split(games_ab, total, gain, loss), total), strict=True):
             changes[g["match_id"]] = (change, "split")
+
+    def apex_of(snap: RankSnapshot) -> str | None:
+        return snap.tier if snap.tier in APEX_TIERS else None
+
+    def walked_back(chunk: list[dict[str, Any]], anchor: RankSnapshot) -> list[dict[str, Any]]:
+        """Games before a snapshot with nothing known before them: walk back from it at the average gain and loss."""
+        value = float(value_of[anchor.id])
+        out = []
+        for g in reversed(chunk):
+            change = round(gain if g["win"] else -loss)
+            out.append({**g, "lp_change": change, "kind": "estimated", "value": value, "_apex": apex_of(anchor)})
+            value -= change
+        return out[::-1]
 
     # Values: anchor every game to the snapshot after it, so known points are always where Riot said.
     first, last = snaps[0], snaps[-1]
-    points: list[dict[str, Any]] = []
-    before = [g for g in games if g["game_end_ms"] <= first.last_game_end_ms]
-    value = float(value_of[first.id])
-    for g in reversed(before):
-        change = gain if g["win"] else -loss
-        points.append({**g, "lp_change": change, "kind": "estimated", "value": value})
-        value -= change
-    points.reverse()
-    start_value = value
+    points = walked_back([g for g in games if g["game_end_ms"] <= first.last_game_end_ms], first)
+    start_value = (points[0]["value"] - points[0]["lp_change"]) if points else float(value_of[first.id])
 
     for a, b in zip(snaps, snaps[1:], strict=False):
-        between = [g for g in games if a.last_game_end_ms < g["game_end_ms"] <= b.last_game_end_ms]
+        games_ab = between(a, b)
+        if not games_ab:
+            continue
+        if is_reset(a, b):
+            # Placements and the reset itself: a new baseline, these games are estimated from it.
+            points.extend(walked_back(games_ab, b))
+            continue
         value = float(value_of[a.id])
-        for g in between:
+        for g in games_ab:
             change, kind = changes[g["match_id"]]
             value += change
-            points.append({**g, "lp_change": change, "kind": kind, "value": value})
-        # Snap to the snapshot so rounding (or a dodge or decay with no game) doesn't drift the line.
-        if between:
-            points[-1]["value"] = float(value_of[b.id])
+            points.append({**g, "lp_change": change, "kind": kind, "value": value, "_apex": apex_of(b) or apex_of(a)})
+        # Snap to the snapshot so a dodge or decay with no game doesn't drift the line.
+        points[-1]["value"] = float(value_of[b.id])
 
     value = float(value_of[last.id])
     for g in (g for g in games if g["game_end_ms"] > last.last_game_end_ms):
-        change = gain if g["win"] else -loss
+        change = round(gain if g["win"] else -loss)
         value += change
-        points.append({**g, "lp_change": change, "kind": "estimated", "value": value})
+        points.append({**g, "lp_change": change, "kind": "estimated", "value": value, "_apex": apex_of(last)})
 
     for p in points:
         p["lp_change"] = round(p["lp_change"])
         p["value"] = max(0, round(p["value"]))
-        p["rank"] = rank_at(p["value"], apex)
+        p["rank"] = rank_at(p["value"], p.pop("_apex"))
 
     exact = [p for p in points if p["kind"] == "exact"]
     tracked = [p for p in points if p["kind"] != "estimated"]
     return {
         "available": True,
-        "current": {
-            "tier": last.tier,
-            "division": last.division,
-            "lp": last.lp,
-            "wins": last.wins,
-            "losses": last.losses,
-        },
+        # None when Riot reported no Solo/Duo rank at the latest update (unranked, or a new season's placements).
+        "current": (
+            {"tier": last.tier, "division": last.division, "lp": last.lp, "wins": last.wins, "losses": last.losses}
+            if ranked_now
+            else None
+        ),
         "tracking_since": first.taken_at,
         "snapshots": len(snaps),
         "start_value": max(0, round(start_value)),

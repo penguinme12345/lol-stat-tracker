@@ -88,7 +88,11 @@ export function LpGains() {
   return (
     <div className="space-y-5">
       <StatStrip>
-        <Stat label="Current rank" value={rankLabel(current).replace(" · ", " ")} hint={`${current.wins}W ${current.losses}L this season`} tone="gold" />
+        {current ? (
+          <Stat label="Current rank" value={rankLabel(current).replace(" · ", " ")} hint={`${current.wins}W ${current.losses}L this season`} tone="gold" />
+        ) : (
+          <Stat label="Current rank" value="Unranked" hint="Riot shows no Solo/Duo rank right now (placements or a new season)" />
+        )}
         <Stat
           label={summary.net_tracked != null ? "LP since tracking" : "LP, last games (est.)"}
           value={signed(summary.net_tracked ?? summary.net)}
