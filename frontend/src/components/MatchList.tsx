@@ -1,6 +1,7 @@
 import { Link, useLocation, useParams } from "react-router";
 import type { MatchRow } from "../lib/api";
 import { duration, kda, num, queueLabel, roleLabel, signed, timeAgo } from "../lib/format";
+import { BadgePips } from "./Achievements";
 import { GameTags } from "./Playstyle";
 import { ChampionIcon, cx } from "./ui";
 
@@ -63,7 +64,12 @@ export function MatchList({ matches }: { matches: MatchRow[] }) {
                   <div>{duration(m.duration_min)}</div>
                 </div>
               </div>
-              {!!m.tags?.length && <GameTags tags={m.tags} className="mt-2 sm:pl-[60px]" />}
+              {(!!m.tags?.length || !!m.achievements?.length) && (
+                <div className="mt-2 flex flex-wrap gap-1.5 sm:pl-[60px]">
+                  <BadgePips badges={m.achievements ?? []} />
+                  <GameTags tags={m.tags ?? []} />
+                </div>
+              )}
             </Link>
           </li>
         );

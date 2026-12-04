@@ -108,9 +108,13 @@ def test_server_without_training_does_no_background_work(tmp_path) -> None:
             Match(match_id="NA1_1", region="americas", queue_id=420, game_end_ms=1, payload=pack({}), timeline=pack({}))
         )
     worker = SyncWorker(db, lambda r: FakeRiot("americas"), 10, server_training=False, population_min_rows=1)
+    # The only light job it does is a one-time pass adding stored games to the achievement counts.
+    assert worker.background_step() is True
     assert worker.background_step() is False
     with db.session() as session:
-        assert session.get(Match, "NA1_1").participants_extracted is False
+        match = session.get(Match, "NA1_1")
+        assert match.participants_extracted is False
+        assert match.achievements_counted is True
 
 
 def test_pc_commands_explain_missing_pieces(tmp_path, monkeypatch, capsys) -> None:

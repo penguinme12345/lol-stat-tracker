@@ -6,7 +6,8 @@ import { cx } from "./ui";
  * A label that explains itself: hover or focus on desktop, tap on a phone. The panel stays inside the screen.
  * Use for every gamified label (titles, class, game tags, wheel spokes) so each one says what it is and why.
  */
-export function Tip({ children, content, className }: { children: ReactNode; content: ReactNode; className?: string }) {
+/** `wide` makes the trigger fill its container (for whole rows and tiles). */
+export function Tip({ children, content, className, wide = false }: { children: ReactNode; content: ReactNode; className?: string; wide?: boolean }) {
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -62,7 +63,7 @@ export function Tip({ children, content, className }: { children: ReactNode; con
   return (
     <span
       ref={root}
-      className={cx("relative inline-flex", className)}
+      className={cx("relative", wide ? "flex w-full min-w-0" : "inline-flex", className)}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
@@ -77,7 +78,7 @@ export function Tip({ children, content, className }: { children: ReactNode; con
         }}
         onFocus={() => setHover(true)}
         onBlur={() => setHover(false)}
-        className="inline-flex cursor-help text-left"
+        className={cx("cursor-help text-left", wide ? "flex w-full min-w-0 flex-col" : "inline-flex")}
       >
         {children}
       </button>

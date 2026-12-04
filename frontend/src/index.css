@@ -22,6 +22,8 @@
   --color-legendary: #f0c45a;
   --color-epic: #b9a2f2;
   --color-rare: #7fcfc4;
+  /* Achievement difficulty above legendary. */
+  --color-mythic: #ff9f6e;
   --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --radius-sm: 3px;

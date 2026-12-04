@@ -16,6 +16,8 @@ import { Matches } from "./pages/Matches";
 import { Matchups } from "./pages/Matchups";
 import { Overview } from "./pages/Overview";
 import { PlayerLayout } from "./pages/PlayerLayout";
+import { Stats } from "./pages/Stats";
+import { Trophies } from "./pages/Trophies";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -48,6 +50,8 @@ export const router = createBrowserRouter([
           { path: "champions", element: <Champions /> },
           { path: "matchups", element: <Matchups /> },
           { path: "coaching", element: <Coaching /> },
+          { path: "trophies", element: <Trophies /> },
+          { path: "stats", element: <Stats /> },
         ],
       },
       { path: "*", element: <NotFound /> },

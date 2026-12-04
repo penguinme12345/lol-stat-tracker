@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from lol_stat_tracker.web import population
+from lol_stat_tracker.web import achievements, population
 from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
 from lol_stat_tracker.web.ml_jobs import maybe_train_win_probability
@@ -96,6 +96,10 @@ class SyncWorker:
                 if population.extract_pending(session, limit=25):
                     return True
             if self.train_models():
+                return True
+        with self.db.session() as session:
+            # Games stored before achievements existed join the site-wide counts a few at a time.
+            if achievements.count_pending(session, limit=25):
                 return True
         return bool(self.crawler and self.crawler.step(self.db.session))
 

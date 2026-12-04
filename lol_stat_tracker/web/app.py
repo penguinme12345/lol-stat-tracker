@@ -28,7 +28,7 @@ from lol_stat_tracker.riot_client import (
     RiotClient,
     _parse_rate_limits,
 )
-from lol_stat_tracker.web import lp, queues, service, writeup
+from lol_stat_tracker.web import achievements, lp, queues, service, writeup
 from lol_stat_tracker.web.crawler import Crawler
 from lol_stat_tracker.web.db import Database
 from lol_stat_tracker.web.models import Player, PlayerReport, SyncJob, utcnow
@@ -310,6 +310,14 @@ def create_app(
             _player_or_404(session, puuid)
             lp_by_match = lp.per_match(lp.history(session, puuid, opponents=False))
             return service.matchup_pool(session, puuid, queue, role, lp_by_match)
+
+    @app.get("/api/players/{puuid}/achievements")
+    def get_achievements(puuid: str) -> dict[str, Any]:
+        """Every achievement with this player's unlocks and how rare it is across the games stored on the site."""
+        with db.session() as session:
+            _player_or_404(session, puuid)
+            achievements.ensure_player(session, puuid)
+            return jsonable(achievements.collection(session, puuid))
 
     @app.get("/api/players/{puuid}/lp")
     def get_lp(puuid: str) -> dict[str, Any]:
