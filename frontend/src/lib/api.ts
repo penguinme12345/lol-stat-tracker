@@ -188,7 +188,8 @@ export interface LpPoint {
 export type LpHistory =
   | {
       available: true;
-      current: RankValue & { wins: number; losses: number };
+      /** null when Riot reported no Solo/Duo rank at the latest update (unranked, or placements). */
+      current: (RankValue & { wins: number; losses: number }) | null;
       tracking_since: string;
       snapshots: number;
       start_value: number;
