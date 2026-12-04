@@ -80,6 +80,42 @@ export interface MatchRow {
   tags?: GameTag[];
   /** LP change in Ranked Solo games we tracked; estimated when several games fell between two updates. */
   lp?: { lp: number; estimated: boolean } | null;
+  /** Achievements earned in this game. */
+  achievements?: BadgeRef[];
+}
+
+export interface BadgeRef {
+  key: string;
+  name: string;
+  text: string;
+  category: string;
+}
+
+export type Difficulty = "mythic" | "legendary" | "epic" | "rare" | "common";
+
+export interface Achievement extends BadgeRef {
+  difficulty: Difficulty;
+  /** False while the site has too few games to measure it; the difficulty is then the design estimate. */
+  difficulty_measured: boolean;
+  /** Share of all player-games stored on the site where it happened (null until measured). */
+  game_rate: number | null;
+  /** Share of players tracked on the site who have unlocked it. */
+  players_rate: number | null;
+  earned: boolean;
+  count: number;
+  first_match_id: string | null;
+  first_end_ms: number | null;
+  last_end_ms: number | null;
+}
+
+export interface Achievements {
+  achievements: Achievement[];
+  earned: number;
+  total: number;
+  site_games: number;
+  tracked_players: number;
+  measured: boolean;
+  min_games_for_rarity: number;
 }
 
 /** A badge for one game, tied to one stat and a fixed bar (rule), with the game's own number (value). */
@@ -108,7 +144,8 @@ export interface Wheel {
   population_games: number;
   axes: WheelAxis[];
   level: number;
-  class: { name: string; why: string; top: string; second: string };
+  /** tagline, weakest and fix are absent on reports saved before they existed (rebuilt on the next view). */
+  class: { name: string; why: string; top: string; second: string; tagline?: string; weakest?: string; fix?: string };
 }
 
 export interface Title {
@@ -120,6 +157,10 @@ export interface Title {
   kind: "skill" | "quirk" | "curse";
   rarity: "legendary" | "epic" | "rare" | "common" | null;
   progress: number | null;
+  /** The fun line. */
+  flavor?: string;
+  /** "general", or the role it's earned in (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY). */
+  group?: string;
 }
 
 export interface Playstyle {
@@ -574,6 +615,7 @@ export const api = {
   job: (id: number) => request<Job>(`/api/jobs/${id}`),
   matches: (puuid: string, limit = 20, mode = "all") =>
     request<{ matches: MatchRow[] }>(`/api/players/${puuid}/matches?limit=${limit}&queue=${mode}`),
+  achievements: (puuid: string) => request<Achievements>(`/api/players/${puuid}/achievements`),
   match: (puuid: string, matchId: string) =>
     request<MatchDetail>(`/api/players/${puuid}/matches/${encodeURIComponent(matchId)}`),
   champions: (puuid: string, mode = "all") =>

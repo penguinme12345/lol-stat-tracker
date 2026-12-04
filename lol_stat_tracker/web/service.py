@@ -18,12 +18,13 @@ from lol_stat_tracker.jsonsafe import jsonable as _jsonable
 from lol_stat_tracker.ml import winprob
 from lol_stat_tracker.riot_client import RANKED_SOLO_QUEUE_ID, RiotAPIError, RiotClient, solo_rank
 from lol_stat_tracker.train import MIN_MATCHES_TO_TRAIN, fit_models
-from lol_stat_tracker.web import coaching_report, lp, ml_jobs, queues
+from lol_stat_tracker.web import achievements, coaching_report, lp, ml_jobs, queues
 from lol_stat_tracker.web.models import (
     FEATURE_VERSION,
     Match,
     ParticipantGame,
     Player,
+    PlayerAchievement,
     PlayerMatch,
     PlayerReport,
     RankSnapshot,
@@ -258,6 +259,21 @@ def rekey_player(session: Session, client: RiotClient, puuid: str) -> str | None
     session.flush()
     for job in session.scalars(select(SyncJob).where(SyncJob.puuid == puuid)).all():
         job.puuid = new_puuid
+    # Badges are kept for good, so they move to the new ID rather than being rebuilt from games Riot may no longer list.
+    for badge in session.scalars(select(PlayerAchievement).where(PlayerAchievement.puuid == puuid)).all():
+        if session.get(PlayerAchievement, (new_puuid, badge.key)) is None:
+            session.add(
+                PlayerAchievement(
+                    puuid=new_puuid,
+                    key=badge.key,
+                    count=badge.count,
+                    first_match_id=badge.first_match_id,
+                    first_end_ms=badge.first_end_ms,
+                    last_match_id=badge.last_match_id,
+                    last_end_ms=badge.last_end_ms,
+                )
+            )
+        session.delete(badge)
     # Explicit deletes: SQLite doesn't enforce ON DELETE CASCADE unless foreign keys are switched on.
     for model in (PlayerMatch, PlayerReport, RankSnapshot):
         for row in session.scalars(select(model).where(model.puuid == puuid)).all():
@@ -298,6 +314,7 @@ def _link_player_match(session: Session, puuid: str, match: Match) -> None:
     link.supported = supported and features is not None
     link.features = features
     link.feature_version = FEATURE_VERSION
+    link.achievements = None  # re-checked by achievements.rebuild_player at the end of the sync
 
 
 def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_count: int) -> None:
@@ -345,6 +362,7 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
                     match.rank_tier = tier
                 session.flush()
                 _link_player_match(session, puuid, match)
+                achievements.count_match(session, match)
                 new_matches += int(fetched)
                 job = session.get(SyncJob, job_id)
                 job.done = index
@@ -358,6 +376,7 @@ def run_sync(session_scope, job_id: int, client_factory: ClientFactory, match_co
             if rank is not _RANK_UNKNOWN:
                 # After the games are stored, so the snapshot knows which games came before it.
                 lp.record_snapshot(session, puuid, rank)
+            achievements.rebuild_player(session, puuid)
             build_report(session, puuid)
             player = session.get(Player, puuid)
             player.last_synced_at = utcnow()
@@ -502,12 +521,17 @@ def _population_comparison(session: Session, puuid: str, df: pd.DataFrame) -> di
 
 
 def ensure_playstyle(session: Session, puuid: str, queue: str, report_body: dict[str, Any]) -> dict[str, Any] | None:
-    """The playstyle for a stored report, building it now if the report was saved before playstyles existed.
+    """The playstyle for a stored report, building it now if the report was saved before this version of it.
 
     Saved back into the stored report (or its per-mode copy), so it's only built once.
     """
+    from lol_stat_tracker.web.playstyle import PLAYSTYLE_VERSION
+
     if "playstyle" in report_body:
-        return report_body["playstyle"]
+        saved = report_body["playstyle"]
+        # None means there was nothing to build; an older version is rebuilt so new titles show up straight away.
+        if saved is None or saved.get("version") == PLAYSTYLE_VERSION:
+            return saved
     key = queues.normalize(queue)
     style = _jsonable(_playstyle(session, puuid, player_frame(session, puuid, None if key == queues.ALL else key)))
     report = session.get(PlayerReport, puuid)
@@ -605,8 +629,18 @@ def recent_matches(session: Session, puuid: str, limit: int = 20, queue: str | N
     from lol_stat_tracker.web import game_tags
 
     return [
-        {**{k: (link.features or {}).get(k) for k in keys}, "tags": game_tags.tags(link.features)} for link in links
+        {
+            **{k: (link.features or {}).get(k) for k in keys},
+            "tags": game_tags.tags(link.features),
+            "achievements": [_badge(key) for key in achievements.rarest_first(session, link.achievements or [])],
+        }
+        for link in links
     ]
+
+
+def _badge(key: str) -> dict[str, str]:
+    a = achievements.BY_KEY[key]
+    return {"key": a.key, "name": a.name, "text": a.text, "category": a.category}
 
 
 # Champions with fewer games than this are not tagged comfort/needs practice.

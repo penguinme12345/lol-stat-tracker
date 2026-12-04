@@ -66,6 +66,8 @@ class Match(Base):
     rank_tier: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
     # True once all ten participants' feature rows have been extracted.
     participants_extracted: Mapped[bool] = mapped_column(default=False)
+    # True once this game's ten players were added to the site-wide achievement counts.
+    achievements_counted: Mapped[bool] = mapped_column(default=False)
 
 
 class PlayerMatch(Base):
@@ -79,6 +81,8 @@ class PlayerMatch(Base):
     supported: Mapped[bool] = mapped_column(default=False)
     features: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     feature_version: Mapped[int] = mapped_column(Integer, default=FEATURE_VERSION)
+    # Achievement keys earned in this game (None until checked; [] when none).
+    achievements: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
     __table_args__ = (Index("ix_player_matches_puuid_end", "puuid", "game_end_ms"),)
 
@@ -191,3 +195,26 @@ class RankSnapshot(Base):
     lp: Mapped[int] = mapped_column(Integer, default=0)
     wins: Mapped[int] = mapped_column(Integer, default=0)
     losses: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AchievementStat(Base):
+    """How many player-games on the site earned an achievement. The row '__games__' holds the total."""
+
+    __tablename__ = "achievement_stats"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    games: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PlayerAchievement(Base):
+    """A badge a tracked player has unlocked. Kept for good, even after the game ages out of Riot's history."""
+
+    __tablename__ = "player_achievements"
+
+    puuid: Mapped[str] = mapped_column(ForeignKey("players.puuid", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    first_match_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    first_end_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_match_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    last_end_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

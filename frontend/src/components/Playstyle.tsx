@@ -238,7 +238,12 @@ export function TitleTip({ title }: { title: Title }) {
     <TipBody
       title={title.name}
       kicker={title.earned ? (title.kind === "skill" ? title.rarity : title.kind) : "locked"}
-      what={title.rule}
+      what={
+        <>
+          {title.flavor && <span className="mb-1 block italic text-text">“{title.flavor}”</span>}
+          {title.rule}
+        </>
+      }
       rows={[
         ["you", title.value],
         ["status", title.earned ? "earned" : title.progress != null && title.kind === "skill" ? `${Math.round(title.progress * 100)}% of the way` : "not earned"],
@@ -265,23 +270,49 @@ export function TitleChip({ title, size = "md" }: { title: Title; size?: "sm" | 
 }
 
 const KIND_LABEL = { skill: "skill", quirk: "quirk", curse: "curse" } as const;
+const GROUPS = ["general", "TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
+const groupLabel = (g: string) => (g === "general" ? "Any role" : roleLabel(g));
 
-/** Every title, earned or locked, with its rule and the player's number: the "achievements" list. */
-export function TitleCodex({ titles }: { titles: Title[] }) {
-  const [showLocked, setShowLocked] = useState(false);
-  const earned = titles.filter((t) => t.earned);
-  const locked = titles.filter((t) => !t.earned).sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1));
+/** Every title, earned or locked, grouped by role, with its rule and the player's number. */
+export function TitleCodex({ titles, compact = false }: { titles: Title[]; compact?: boolean }) {
+  const [group, setGroup] = useState<string>("all");
+  const [showLocked, setShowLocked] = useState(!compact);
+  const inGroup = titles.filter((t) => group === "all" || (t.group ?? "general") === group);
+  const earned = inGroup.filter((t) => t.earned);
+  const locked = inGroup.filter((t) => !t.earned).sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1));
+  const counts = (g: string) => {
+    const of = titles.filter((t) => (t.group ?? "general") === g);
+    return `${of.filter((t) => t.earned).length}/${of.length}`;
+  };
+  const groups = GROUPS.filter((g) => titles.some((t) => (t.group ?? "general") === g));
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <span className="font-mono text-xs text-muted">
-          <span className="text-text">{earned.length}</span> / {titles.length} unlocked
+          <span className="text-text">{titles.filter((t) => t.earned).length}</span> / {titles.length} unlocked
         </span>
         <button className="font-mono text-xs text-accent hover:underline" onClick={() => setShowLocked((v) => !v)}>
           {showLocked ? "hide locked" : `show locked (${locked.length})`}
         </button>
       </div>
-      <ul className="grid gap-2 sm:grid-cols-2">
+      {groups.length > 1 && (
+        <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Title group">
+          {["all", ...groups].map((g) => (
+            <button
+              key={g}
+              onClick={() => setGroup(g)}
+              aria-pressed={group === g}
+              className={cx(
+                "rounded-sm border px-2 py-0.5 font-mono text-[11px] lowercase",
+                group === g ? "border-accent text-accent" : "border-border-strong text-muted hover:text-text",
+              )}
+            >
+              {g === "all" ? "all" : `${groupLabel(g)} ${counts(g)}`}
+            </button>
+          ))}
+        </div>
+      )}
+      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {[...earned, ...(showLocked ? locked : [])].map((t) => (
           <li key={t.key} className={cx("rounded-sm border p-3", t.earned ? "border-border-strong" : "border-dashed border-border opacity-80")}>
             <div className="flex items-center justify-between gap-2">
@@ -293,14 +324,16 @@ export function TitleCodex({ titles }: { titles: Title[] }) {
                 </Tip>
               )}
               <span className="font-mono text-[10px] lowercase text-faint">
+                {t.group && t.group !== "general" ? `${roleLabel(t.group)} · ` : ""}
                 {t.earned ? `${t.rarity && t.kind === "skill" ? t.rarity : KIND_LABEL[t.kind]}` : "locked"}
               </span>
             </div>
-            <p className="mt-1.5 text-xs text-muted">{t.rule}</p>
+            {t.flavor && <p className="mt-1.5 text-sm italic text-text/90">{t.flavor}</p>}
+            <p className="mt-1 text-xs text-muted">{t.rule}</p>
             <div className="mt-1.5 flex items-center gap-2 font-mono text-[11px]">
               <span className="text-faint">you</span>
               <span className="text-text">{t.value}</span>
-              {!t.earned && t.progress != null && t.kind === "skill" && (
+              {!t.earned && t.progress != null && t.kind !== "curse" && (
                 <span className="ml-auto h-1 w-16 overflow-hidden bg-border">
                   <span className="block h-full bg-muted" style={{ width: `${Math.round(t.progress * 100)}%` }} />
                 </span>
@@ -309,6 +342,86 @@ export function TitleCodex({ titles }: { titles: Title[] }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** The overview's fun header: class, level, one-liner and the wheel, with the numbers one hover away. */
+export function HeroCard({ playstyle, titles }: { playstyle: Playstyle; titles: Title[] }) {
+  const [roleIndex, setRoleIndex] = useState(0);
+  const wheel: Wheel | undefined = playstyle.wheels[roleIndex] ?? playstyle.wheels[0];
+  if (!wheel) {
+    return (
+      <div>
+        <p className="text-2xl font-medium tracking-tight">Your class is loading in.</p>
+        <p className="mt-1 text-sm text-muted">
+          {playstyle.benchmarks
+            ? "Play 5 games in one role and your class, level and wheel show up here."
+            : "Classes compare you with players in your role at your rank, and that data isn't on this server yet."}
+        </p>
+        {titles.length > 0 && <TitleRow titles={titles} />}
+      </div>
+    );
+  }
+  return (
+    <div className="grid items-center gap-6 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      <div className="min-w-0">
+        {playstyle.wheels.length > 1 && (
+          <div className="mb-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Role">
+            {playstyle.wheels.map((w, i) => (
+              <button
+                key={w.role}
+                role="tab"
+                aria-selected={i === roleIndex}
+                onClick={() => setRoleIndex(i)}
+                className={cx(
+                  "rounded-sm border px-2 py-1 font-mono text-[11px] lowercase",
+                  i === roleIndex ? "border-accent text-accent" : "border-border-strong text-muted hover:text-text",
+                )}
+              >
+                {roleLabel(w.role)}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="font-mono text-[11px] lowercase text-muted">
+          level <span className="text-text">{wheel.level}</span> · {roleLabel(wheel.role).toLowerCase()}
+        </div>
+        <Tip content={<ClassTip wheel={wheel} />}>
+          <h2 className="mt-1 text-4xl leading-[1.05] font-medium tracking-tight text-accent sm:text-5xl">{wheel.class.name}</h2>
+        </Tip>
+        {wheel.class.tagline && <p className="mt-3 text-lg leading-snug text-text sm:text-xl">{wheel.class.tagline}</p>}
+        <div className="mt-4 flex flex-wrap gap-1.5">
+          {[...wheel.axes]
+            .filter((a) => a.grade === "S" || a.grade === "A")
+            .sort((a, b) => b.score! - a.score!)
+            .slice(0, 3)
+            .map((a) => (
+              <Tip key={a.key} content={<AxisTip axis={a} />}>
+                <span className="rounded-sm border border-border-strong px-2 py-0.5 font-mono text-[11px] text-muted">
+                  <span className={GRADE_TONE[a.grade!]}>{a.grade}</span> {a.label.toLowerCase()}
+                </span>
+              </Tip>
+            ))}
+        </div>
+        {titles.length > 0 && <TitleRow titles={titles} />}
+      </div>
+      <div className="mx-auto w-full max-w-[360px]">
+        <PlaystyleWheel axes={wheel.axes} />
+      </div>
+    </div>
+  );
+}
+
+function TitleRow({ titles }: { titles: Title[] }) {
+  return (
+    <div className="mt-5 border-t border-border pt-3">
+      <div className="mb-2 font-mono text-[11px] lowercase text-faint">titles you're wearing</div>
+      <div className="flex flex-wrap gap-1.5">
+        {titles.map((t) => (
+          <TitleChip key={t.key} title={t} />
+        ))}
+      </div>
     </div>
   );
 }

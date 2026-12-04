@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useOutletContext, useParams } from "react-router";
 import { ApiError, api, isActive, type Job, type Player, type Title } from "../lib/api";
 import { fromSlug, rankLabel, roleLabel, serverLabel, timeAgo } from "../lib/format";
@@ -16,15 +16,18 @@ export interface PlayerContext {
 
 export const usePlayer = () => useOutletContext<PlayerContext>();
 
+// Quick reads first; the deep-dive pages for stat nerds come after the divider.
 const TABS = [
   { to: "", label: "Overview", end: true },
+  { to: "trophies", label: "Trophies" },
   { to: "matches", label: "Matches" },
-  { to: "trends", label: "Trends" },
-  { to: "lp", label: "LP" },
-  { to: "throws", label: "Throws" },
-  { to: "champions", label: "Champions" },
-  { to: "matchups", label: "Matchups" },
   { to: "coaching", label: "Coaching" },
+  { to: "lp", label: "LP" },
+  { to: "matchups", label: "Matchups", deep: true },
+  { to: "champions", label: "Champions", deep: true },
+  { to: "trends", label: "Trends", deep: true },
+  { to: "throws", label: "Throws", deep: true },
+  { to: "stats", label: "Stats", deep: true },
 ];
 
 export function PlayerLayout() {
@@ -156,8 +159,13 @@ export function PlayerLayout() {
       <nav className="-mx-4 min-w-0 flex-1 overflow-x-auto overflow-y-hidden px-4 [scrollbar-width:none] sm:mx-0 sm:px-0" aria-label="Player sections">
         <div className="flex min-w-max gap-4 border-b border-border lg:gap-7">
           {TABS.map((t, i) => (
+            <Fragment key={t.label}>
+            {t.deep && !TABS[i - 1]?.deep && (
+              <span className="self-center font-mono text-[10px] lowercase text-faint" aria-hidden>
+                · deep dive
+              </span>
+            )}
             <NavLink
-              key={t.label}
               // Keep the game mode filter when switching tabs.
               to={{ pathname: t.to, search }}
               end={t.end}
@@ -171,6 +179,7 @@ export function PlayerLayout() {
               <span className="font-mono text-[10px] text-faint">{String(i + 1).padStart(2, "0")}</span>
               {t.label}
             </NavLink>
+            </Fragment>
           ))}
         </div>
       </nav>

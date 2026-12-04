@@ -75,3 +75,6 @@ export const useMatchups = (puuid: string, mode = "all", role = "") =>
   });
 
 export const useLp = (puuid: string) => useQuery({ queryKey: ["p", puuid, "lp"], queryFn: () => api.lp(puuid) });
+
+export const useAchievements = (puuid: string) =>
+  useQuery({ queryKey: ["p", puuid, "achievements"], queryFn: () => api.achievements(puuid), enabled: !!puuid });
