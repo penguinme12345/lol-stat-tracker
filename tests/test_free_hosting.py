@@ -151,3 +151,22 @@ def test_server_trained_models_survive_a_restart_when_training_on_server(tmp_pat
     # A server that doesn't train takes the PC's model instead.
     with server.session() as session:
         assert bundle.import_bundle(session, tmp_path / "out") == [population.BENCHMARK_NAME]
+
+
+def test_pc_database_adds_columns_from_newer_migrations(tmp_path):
+    # A PC database made before a migration added columns: create_all alone leaves them out.
+    path = tmp_path / "pc.db"
+    old = Database(f"sqlite:///{path}")
+    old.create_all()
+    with old.session() as session:
+        session.add(Match(match_id="NA1_1", region="americas", queue_id=420, game_end_ms=1, payload=pack({})))
+    with old.engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE matches DROP COLUMN achievements_counted")
+        conn.exec_driver_sql("ALTER TABLE player_matches DROP COLUMN achievements")
+    old.engine.dispose()
+
+    db = pc._database(path)
+    with db.session() as session:
+        match = session.get(Match, "NA1_1")
+        assert match.achievements_counted is False
+    assert db.add_missing_columns() == []

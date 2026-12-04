@@ -39,6 +39,50 @@ class Database:
 
         Base.metadata.create_all(self.engine)
 
+    def add_missing_columns(self) -> list[str]:
+        """Add columns the models have but existing tables lack, for databases made by create_all, not Alembic.
+
+        create_all makes missing tables but never changes existing ones, so a local database built before a
+        migration added a column would fail on every query. The server uses Alembic and doesn't need this.
+        Returns the "table.column" names that were added.
+        """
+        from sqlalchemy import inspect, literal, text
+
+        from lol_stat_tracker.web import models  # noqa: F401  (register tables)
+
+        existing_tables = set(inspect(self.engine).get_table_names())
+        added: list[str] = []
+        with self.engine.begin() as conn:
+            for table in Base.metadata.sorted_tables:
+                if table.name not in existing_tables:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table.name)}
+                for column in table.columns:
+                    if column.name in have:
+                        continue
+                    ddl = f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" '
+                    ddl += column.type.compile(dialect=self.engine.dialect)
+                    value = None
+                    server_default = column.server_default
+                    if server_default is not None and hasattr(server_default, "arg"):
+                        arg = server_default.arg
+                        value = arg if isinstance(arg, str) else str(arg.compile(dialect=self.engine.dialect))
+                    elif column.default is not None and column.default.is_scalar:
+                        value = str(
+                            literal(column.default.arg, column.type).compile(
+                                dialect=self.engine.dialect, compile_kwargs={"literal_binds": True}
+                            )
+                        )
+                    if value is not None:
+                        # Existing rows get the default, the same value a new row would get.
+                        ddl += f" DEFAULT {value}"
+                        if not column.nullable:
+                            ddl += " NOT NULL"
+                    # With no default, a NOT NULL column can't be added to a table that has rows: leave it nullable.
+                    conn.execute(text(ddl))
+                    added.append(f"{table.name}.{column.name}")
+        return added
+
     @contextmanager
     def session(self) -> Iterator[Session]:
         session = self.session_factory()

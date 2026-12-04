@@ -33,6 +33,8 @@ def _database(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     db = Database(f"sqlite:///{path}")
     db.create_all()
+    for name in db.add_missing_columns():
+        print(f"Updated the local database: added {name}.")
     return db
 
 
