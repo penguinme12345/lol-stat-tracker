@@ -95,3 +95,21 @@ fly deploy --ha=false
 
 Off by default. To turn it on: `fly secrets set AI_WRITEUP=1 ANTHROPIC_API_KEY=sk-ant-...`. It's one paid API
 call per report, capped by `AI_WRITEUPS_PER_DAY` (200).
+
+
+## Swapping the Riot key
+
+A development key expires every 24 hours. To put a fresh one on the live site, copy it from
+[developer.riotgames.com](https://developer.riotgames.com) and run, from the repo root:
+
+```powershell
+.\scripts\set-riot-key.ps1 RGAPI-your-new-key
+```
+
+(On macOS or Linux: `fly secrets set RIOT_API_KEY=RGAPI-your-new-key`.) Fly restarts the app with the new key; no
+deploy is needed.
+
+Riot encrypts player IDs per app. A fresh key from the same app keeps everyone's IDs, but if a key comes from a
+different app (for example the production key), saved players' old IDs stop working. The site handles that on its
+own: the next "Update games" looks the player up again by Riot ID, moves them to the new ID and downloads their games
+again. Nothing needs doing by hand.

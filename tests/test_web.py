@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from lol_stat_tracker.riot_client import RiotAPIError
 from lol_stat_tracker.web.app import create_app
 from lol_stat_tracker.web.db import Base, Database
-from lol_stat_tracker.web.models import Match, PlayerMatch, pack, unpack
+from lol_stat_tracker.web.models import Match, Player, PlayerMatch, pack, unpack
 from lol_stat_tracker.web.settings import Settings
 
 PUUID = "p" * 78
@@ -600,3 +600,46 @@ def test_throws_and_why_you_lost(env) -> None:
     assert len(throws["per_game"]) == 10
     assert all(p["fault"] == "you" for p in throws["worst"])
     assert throws["thrown"] <= throws["losses"]
+
+
+def test_player_is_rekeyed_after_an_api_key_change(env) -> None:
+    """A new Riot key encrypts PUUIDs differently: the old one gets a 400, so the player is looked up again."""
+    client, app, fake, db = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    assert client.get(f"/api/players/{PUUID}/report").status_code == 200
+
+    new = "n" * 78
+    original_match = fake.get_match
+
+    def get_account(game_name, tag_line):
+        return {"puuid": new, "gameName": "Tester", "tagLine": "NA1"}
+
+    def get_match_ids(puuid, count=100, start=0, queue=None):
+        if puuid == PUUID:
+            raise RiotAPIError("Riot API rejected the request (400).", status_code=400)
+        return fake.ids[:count]
+
+    def get_match(match_id):
+        payload = original_match(match_id)
+        payload["metadata"]["participants"] = [new if p == PUUID else p for p in payload["metadata"]["participants"]]
+        for p in payload["info"]["participants"]:
+            if p["puuid"] == PUUID:
+                p["puuid"] = new
+        return payload
+
+    fake.get_account, fake.get_match_ids, fake.get_match = get_account, get_match_ids, get_match
+    with db.session() as session:
+        session.get(Player, PUUID).last_synced_at = None  # skip the refresh cooldown
+    job = client.post(f"/api/players/{PUUID}/refresh").json()["job"]
+    run_worker(app)
+
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "done"
+    assert client.get(f"/api/players/{PUUID}").status_code == 404
+    found = client.get("/api/lookup/na1/Tester-NA1").json()["player"]
+    assert found["puuid"] == new and found["rank"] is not None
+    # Cached games were fetched again so the new ID can be found in them, and the report was rebuilt.
+    assert len(client.get(f"/api/players/{new}/matches?limit=100").json()["matches"]) == 24
+    assert client.get(f"/api/players/{new}/report").json()["games_analyzed"] == 24
+    with db.session() as session:
+        assert session.query(PlayerMatch).filter_by(puuid=PUUID).count() == 0
