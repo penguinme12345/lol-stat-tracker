@@ -76,7 +76,136 @@ export interface MatchRow {
   xp_diff_10: number | null;
   gold_diff_15: number | null;
   deaths_before_15: number | null;
+  /** Absent from servers older than these features. */
+  tags?: GameTag[];
+  /** LP change in Ranked Solo games we tracked; estimated when several games fell between two updates. */
+  lp?: { lp: number; estimated: boolean } | null;
 }
+
+/** A badge for one game, tied to one stat and a fixed bar (rule), with the game's own number (value). */
+export interface GameTag {
+  label: string;
+  tone: "good" | "bad" | "neutral";
+  rule: string;
+  value: string;
+}
+
+export interface WheelAxis {
+  key: string;
+  label: string;
+  blurb: string;
+  /** 0-100: better than this share of players in the role at your rank. null when the benchmarks lack it. */
+  score: number | null;
+  grade: "S" | "A" | "B" | "C" | "D" | null;
+  stats: { stat: string; you: number; median: number; better_than_pct: number; higher_is_better: boolean }[];
+}
+
+export interface Wheel {
+  role: string;
+  games: number;
+  tier: string;
+  exact_tier: boolean;
+  population_games: number;
+  axes: WheelAxis[];
+  level: number;
+  class: { name: string; why: string; top: string; second: string };
+}
+
+export interface Title {
+  key: string;
+  name: string;
+  rule: string;
+  earned: boolean;
+  value: string;
+  kind: "skill" | "quirk" | "curse";
+  rarity: "legendary" | "epic" | "rare" | "common" | null;
+  progress: number | null;
+}
+
+export interface Playstyle {
+  wheels: Wheel[];
+  titles: Title[];
+  earned: string[];
+  benchmarks: boolean;
+}
+
+export interface Matchup {
+  opponent: string;
+  games: number;
+  wins: number;
+  win_rate: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  kda: number;
+  cs_per_min: number | null;
+  damage_per_min: number | null;
+  kill_participation: number | null;
+  cs_diff_15: number | null;
+  gold_diff_15: number | null;
+  estimated_games: number;
+  lp: number | null;
+  lp_games: number;
+  lp_estimated: boolean;
+  your_champions: Record<string, number>;
+  match_ids: string[];
+}
+
+export interface Matchups {
+  matchups: Matchup[];
+  roles: { role: string; games: number }[];
+  games: number;
+}
+
+export interface RankValue {
+  tier: string;
+  division: string | null;
+  lp: number;
+}
+
+export interface LpPoint {
+  match_id: string;
+  game_end_ms: number;
+  win: boolean;
+  champion: string;
+  opponent: string | null;
+  role: string | null;
+  kills: number;
+  deaths: number;
+  assists: number;
+  cs: number;
+  cs_per_min: number;
+  kill_participation: number;
+  vision_score: number;
+  lp_change: number;
+  /** exact: the only game between two updates. split: several games shared a known total. estimated: walked back. */
+  kind: "exact" | "split" | "estimated";
+  /** Rank as one number: 100 per division, 400 per tier. */
+  value: number;
+  rank: RankValue;
+}
+
+export type LpHistory =
+  | {
+      available: true;
+      current: RankValue & { wins: number; losses: number };
+      tracking_since: string;
+      snapshots: number;
+      start_value: number;
+      points: LpPoint[];
+      summary: {
+        games: number;
+        net: number;
+        net_tracked: number | null;
+        exact_games: number;
+        split_games: number;
+        estimated_games: number;
+        avg_gain: number;
+        avg_loss: number;
+        measured: boolean;
+      };
+    }
+  | { available: false; reason: string; games: number };
 
 export interface ChampionStat {
   champion: string;
@@ -216,6 +345,7 @@ export interface ReportResponse {
   generated_at: string;
   report: {
     basics: Basics;
+    playstyle?: Playstyle | null;
     population?: PopulationComparison | null;
     games_needed?: number;
     coaching?: Coaching | null;
@@ -449,6 +579,9 @@ export const api = {
     request<{ champions: ChampionStat[] }>(`/api/players/${puuid}/champions?queue=${mode}`),
   report: (puuid: string, mode = "all") => request<ReportResponse>(`/api/players/${puuid}/report?queue=${mode}`),
   queues: (puuid: string) => request<{ queues: QueueOption[] }>(`/api/players/${puuid}/queues`),
+  matchups: (puuid: string, mode = "all", role = "") =>
+    request<Matchups>(`/api/players/${puuid}/matchups?queue=${mode}${role ? `&role=${role}` : ""}`),
+  lp: (puuid: string) => request<LpHistory>(`/api/players/${puuid}/lp`),
   throws: (puuid: string, mode = "all", games = 20) =>
     request<Throws>(`/api/players/${puuid}/throws?games=${games}&queue=${mode}`),
 };

@@ -66,3 +66,12 @@ export function useWriteup(puuid: string) {
     onSuccess: () => client.invalidateQueries({ queryKey: ["p", puuid, "report"] }),
   });
 }
+
+export const useMatchups = (puuid: string, mode = "all", role = "") =>
+  useQuery({
+    queryKey: ["p", puuid, "matchups", mode, role],
+    placeholderData: keepPreviousData,
+    queryFn: () => api.matchups(puuid, mode, role),
+  });
+
+export const useLp = (puuid: string) => useQuery({ queryKey: ["p", puuid, "lp"], queryFn: () => api.lp(puuid) });

@@ -18,6 +18,10 @@
   --color-accent: #d4f26a;
   --color-win: #b5d95a;
   --color-loss: #f2785c;
+  /* Title rarities on the playstyle card. Kept apart from win/loss so a rare title never reads as "good game". */
+  --color-legendary: #f0c45a;
+  --color-epic: #b9a2f2;
+  --color-rare: #7fcfc4;
   --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --radius-sm: 3px;

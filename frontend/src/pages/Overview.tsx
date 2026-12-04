@@ -1,5 +1,6 @@
 import { Link, useLocation } from "react-router";
 import { MatchList } from "../components/MatchList";
+import { PlaystyleCard, TitleCodex } from "../components/Playstyle";
 import { Badge, Card, ChampionIcon, EmptyState, ErrorState, Label, ProgressBar, ResultChip, Skeleton, Stat, StatStrip } from "../components/ui";
 import { isActive } from "../lib/api";
 import { num, pct } from "../lib/format";
@@ -41,6 +42,12 @@ export function Overview() {
         <Stat label="Average KDA" value={num(basics.avg_kda, 2)} />
         <Stat label="CS per minute" value={num(basics.avg_cs_per_min)} />
       </StatStrip>
+
+      {report.data.report.playstyle && (
+        <Card title="Playstyle" action={<span className="hidden font-mono text-[11px] text-faint sm:inline">every grade is a real percentile</span>}>
+          <PlaystyleCard playstyle={report.data.report.playstyle} />
+        </Card>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card title="Focus for your next game" className="lg:col-span-2">
@@ -103,6 +110,12 @@ export function Overview() {
           )}
         </Card>
       </div>
+
+      {report.data.report.playstyle && (
+        <Card title="Titles">
+          <TitleCodex titles={report.data.report.playstyle.titles} />
+        </Card>
+      )}
 
       <div>
         <div className="mb-3 flex items-center justify-between">
