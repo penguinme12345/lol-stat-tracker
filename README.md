@@ -37,7 +37,10 @@ How it works:
 
 - **API:** `POST /api/players` (lookup + queue sync), `GET /api/jobs/{id}` (progress, queue position),
   `GET /api/players/{puuid}/report`, `GET /api/players/{puuid}/matches`, `GET /api/players/{puuid}/matches/{match_id}`,
-  `GET /api/players/{puuid}/champions`, `POST /api/players/{puuid}/refresh`.
+  `GET /api/players/{puuid}/champions`, `GET /api/players/{puuid}/queues` (game modes the player has games in),
+  `GET /api/players/{puuid}/throws` (costliest plays across recent games), `POST /api/players/{puuid}/refresh`.
+  The report, matches, champions and throws endpoints take `?queue=solo|flex|ranked|draft|blind|quickplay` to
+  filter by game mode.
   Interactive docs at `/docs`.
 - **Worker:** a background thread runs one sync at a time, which keeps all users inside one Riot key's rate limit.
   Matches are stored once (compressed) and reused for every player in them. Timelines are only downloaded for

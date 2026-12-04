@@ -377,3 +377,205 @@ def game_curve(
         "moments": top,
         "your_events_total_impact": round(sum(m["impact"] for m in yours), 4) if yours else None,
     }
+
+
+# ---------------------------------------------------------------------------
+# Turning points: the stretches of a game that cost (or won) the most win chance
+# ---------------------------------------------------------------------------
+
+# Events closer together than this are one fight or one play (a pick, then the Baron it opened up).
+PLAY_GAP_MS = 30_000
+# A play never runs longer than this, so a long skirmish late in the game doesn't swallow everything after it.
+PLAY_MAX_MS = 90_000
+
+
+def respawn_ms(death_ms: int) -> int:
+    """Rough death timer at a game time: about 8s early on, growing to about a minute late (level and the
+    late-game timer both scale with the clock). Used to tell whether the player was still dead when a play began."""
+    return int(min(60_000, 6_000 + 0.0365 * death_ms))
+
+
+# Plays that moved the win chance less than this aren't worth explaining.
+MIN_SWING = 0.03
+# Two or more enemies and no teammate in the fight within this window: caught alone.
+ALONE_WINDOW_MS = 10_000
+
+_OBJECTIVE_NAMES = {
+    "tower": ("a tower", "towers"),
+    "inhibitor": ("an inhibitor", "inhibitors"),
+    "dragon": ("a dragon", "dragons"),
+    "elder": ("Elder Dragon", "Elder Dragon"),
+    "baron": ("Baron", "Baron"),
+    "herald": ("Rift Herald", "Rift Herald"),
+    "grubs": ("a Void Grub", "Void Grubs"),
+}
+_OBJECTIVE_ORDER = ["elder", "baron", "inhibitor", "dragon", "herald", "tower", "grubs"]
+
+
+def _objective_list(kinds: list[str]) -> str:
+    counts: dict[str, int] = {}
+    for k in kinds:
+        counts[k] = counts.get(k, 0) + 1
+    parts = []
+    for k in _OBJECTIVE_ORDER:
+        n = counts.get(k)
+        if not n:
+            continue
+        one, many = _OBJECTIVE_NAMES[k]
+        parts.append(one if n == 1 else (many if k in ("elder", "baron", "herald") else f"{n} {many}"))
+    if len(parts) <= 1:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _plays(events: list[TeamEvent]) -> list[list[TeamEvent]]:
+    plays: list[list[TeamEvent]] = []
+    for ev in events:
+        if plays and ev.t_ms - plays[-1][-1].t_ms <= PLAY_GAP_MS and ev.t_ms - plays[-1][0].t_ms <= PLAY_MAX_MS:
+            plays[-1].append(ev)
+        else:
+            plays.append([ev])
+    return plays
+
+
+def _apply(state: dict[str, float], events: Iterable[TeamEvent]) -> dict[str, float]:
+    out = dict(state)
+    for ev in events:
+        sign = 1.0 if ev.team == 100 else -1.0
+        out[ev.column] += sign
+        out["gold_diff_k"] += sign * EVENT_GOLD.get(ev.kind, 0) / 1000
+    return out
+
+
+def _caught_alone(death: TeamEvent, kills: list[TeamEvent], allies: set[int]) -> bool:
+    enemies = {death.killer, *death.assists} - {None, 0}
+    if len(enemies) < 2:
+        return False
+    for other in kills:
+        if other is death or abs(other.t_ms - death.t_ms) > ALONE_WINDOW_MS:
+            continue
+        if {other.killer, other.victim, *other.assists} & allies:
+            return False
+    return True
+
+
+def _describe_play(play: list[TeamEvent], team_id: int, you_died: bool, died_before: bool) -> tuple[str, str]:
+    """(title, detail) in plain words: what happened in this stretch."""
+    ours = sum(1 for e in play if e.kind == "kill" and e.team == team_id)
+    theirs = sum(1 for e in play if e.kind == "kill" and e.team != team_id)
+    ours_obj = [e.kind for e in play if e.kind != "kill" and e.team == team_id]
+    their_obj = [e.kind for e in play if e.kind != "kill" and e.team != team_id]
+
+    parts = []
+    if ours and theirs:
+        if ours == theirs:
+            parts.append(f"Traded kills {ours}-for-{theirs}")
+        else:
+            parts.append(f"{'Lost' if theirs > ours else 'Won'} a {ours}-for-{theirs} fight")
+    elif theirs == 1:
+        parts.append("You were picked off" if you_died else "A teammate was picked off")
+    elif theirs:
+        parts.append(f"Your team lost {theirs} without a kill back")
+    elif ours == 1:
+        parts.append("Your team got a pick")
+    elif ours:
+        parts.append(f"Your team got {ours} kills without losing anyone")
+    if their_obj:
+        parts.append(
+            f"the enemy took {_objective_list(their_obj)}" if parts else f"The enemy took {_objective_list(their_obj)}"
+        )
+    if ours_obj:
+        parts.append(
+            f"your team took {_objective_list(ours_obj)}" if parts else f"Your team took {_objective_list(ours_obj)}"
+        )
+    title = ", then ".join(parts) if parts else "A quiet trade"
+
+    detail = "You were dead when it started." if died_before else "You died in it." if you_died else ""
+    return title, detail
+
+
+def turning_points(
+    model: WinProbabilityModel,
+    timeline: dict[str, Any],
+    participants: list[dict[str, Any]],
+    team_id: int,
+    participant_id: int,
+    game: GameState | None = None,
+) -> dict[str, Any]:
+    """The plays (a fight plus what it led to) that moved the win chance most, and whose they were.
+
+    Each play's swing is the model's win chance with the whole play applied vs. just before it. `your_part` is the
+    swing from the player's own deaths in the play alone. Fault:
+      - "you": you died first for your team, were caught alone, or were already dead when it started;
+      - "shared": you died, but after the fight had already turned;
+      - "team": you didn't die in it.
+    """
+    game = game or GameState(timeline, participants)
+    if not game.frame_ms or not game.events:
+        return {"costly": [], "gains": [], "peak": None, "low": None}
+    allies = {pid for pid, t in game.team_of.items() if t == team_id} - {participant_id}
+    kills = [e for e in game.events if e.kind == "kill"]
+    my_deaths = [e for e in kills if e.victim == participant_id]
+
+    plays = _plays(game.events)
+    befores, afters, mine = [], [], []
+    for play in plays:
+        before = game.state(play[0].t_ms, inclusive=False)
+        befores.append(_from_side(before, team_id))
+        afters.append(_from_side(_apply(before, play), team_id))
+        own = [e for e in play if e.kind == "kill" and e.victim == participant_id]
+        mine.append(_from_side(_apply(before, own), team_id))
+    p_before = model.predict(befores)
+    p_after = model.predict(afters)
+    p_mine = model.predict(mine)
+
+    out = []
+    for play, pb, pa, pm in zip(plays, p_before, p_after, p_mine, strict=True):
+        swing = float(pa - pb)
+        if abs(swing) < MIN_SWING:
+            continue
+        start, end = play[0].t_ms, play[-1].t_ms
+        died_in = [e for e in play if e.kind == "kill" and e.victim == participant_id]
+        died_before = (not died_in) and any(0 < start - d.t_ms <= respawn_ms(d.t_ms) for d in my_deaths)
+        team_deaths = [e for e in play if e.kind == "kill" and e.victim in allies | {participant_id}]
+        first_down = bool(died_in) and team_deaths[0].victim == participant_id
+        alone = any(_caught_alone(d, kills, allies) for d in died_in)
+        if swing < 0:
+            fault = "you" if (first_down or alone or died_before) else ("shared" if died_in else "team")
+        else:
+            fault = "team"
+        title, detail = _describe_play(play, team_id, bool(died_in), died_before)
+        if alone:
+            detail = "You were caught alone, with no teammate in the fight."
+        elif first_down and len(team_deaths) > 1:
+            detail = "You went down first, and the fight fell apart from there."
+        elif first_down:
+            detail = "You were the one who died."
+        out.append(
+            {
+                "minute": round(start / 60_000, 2),
+                "end_minute": round(end / 60_000, 2),
+                "title": title,
+                "detail": detail,
+                "fault": fault,
+                "caught_alone": alone,
+                "you_died": bool(died_in),
+                "dead_before": died_before,
+                "win_prob_before": round(float(pb), 4),
+                "win_prob_after": round(float(pa), 4),
+                "swing": round(swing, 4),
+                "your_part": round(float(pm - pb), 4) if died_in else 0.0,
+                "enemy_objectives": [e.kind for e in play if e.kind != "kill" and e.team != team_id],
+            }
+        )
+
+    probs = model.predict([_from_side(game.state(t), team_id) for t in game.frame_ms])
+    peak_i, low_i = int(np.argmax(probs)), int(np.argmin(probs))
+    costly = sorted((p for p in out if p["swing"] < 0), key=lambda p: p["swing"])
+    gains = sorted((p for p in out if p["swing"] > 0), key=lambda p: -p["swing"])
+    return {
+        "costly": costly,
+        "gains": gains,
+        "peak": {"minute": round(game.frame_ms[peak_i] / 60_000, 1), "win_prob": round(float(probs[peak_i]), 4)},
+        "low": {"minute": round(game.frame_ms[low_i] / 60_000, 1), "win_prob": round(float(probs[low_i]), 4)},
+    }

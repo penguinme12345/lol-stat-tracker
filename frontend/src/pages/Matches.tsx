@@ -2,14 +2,15 @@ import { useMemo, useState } from "react";
 import { MatchList } from "../components/MatchList";
 import { EmptyState, ErrorState, Skeleton } from "../components/ui";
 import { roleLabel } from "../lib/format";
-import { useMatches } from "../lib/queries";
+import { useMatches, useMode } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
 type ResultFilter = "all" | "wins" | "losses";
 
 export function Matches() {
   const { player } = usePlayer();
-  const matches = useMatches(player.puuid, 100);
+  const [mode] = useMode();
+  const matches = useMatches(player.puuid, 100, mode);
   const [champion, setChampion] = useState("all");
   const [role, setRole] = useState("all");
   const [result, setResult] = useState<ResultFilter>("all");
@@ -26,7 +27,7 @@ export function Matches() {
 
   if (matches.isPending) return <Skeleton className="h-96" />;
   if (matches.isError) return <ErrorState error={matches.error} />;
-  if (!all.length) return <EmptyState title="No Summoner's Rift games yet">Update your games to see them here.</EmptyState>;
+  if (!all.length) return <EmptyState title={mode === "all" ? "No Summoner's Rift games yet" : "No games in this mode"}>{mode === "all" ? "Update your games to see them here." : "Pick another mode above."}</EmptyState>;
 
   const select = "h-9 rounded-sm border border-border bg-surface px-2 text-sm";
   return (

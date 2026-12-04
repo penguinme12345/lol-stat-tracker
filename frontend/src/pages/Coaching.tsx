@@ -4,12 +4,14 @@ import { RankComparison } from "../components/RankComparison";
 import { Badge, Card, EmptyState, ErrorState, Label, ProgressBar, ResultChip, Skeleton, cx } from "../components/ui";
 import type { Coaching as CoachingData } from "../lib/api";
 import { statValue } from "../lib/format";
-import { useReport, useWriteup } from "../lib/queries";
+import { useMode, useQueues, useReport, useWriteup } from "../lib/queries";
 import { usePlayer } from "./PlayerLayout";
 
 export function Coaching() {
   const { player } = usePlayer();
-  const report = useReport(player.puuid);
+  const [mode] = useMode();
+  const report = useReport(player.puuid, mode);
+  const modeLabel = useQueues(player.puuid).data?.find((q) => q.key === mode)?.label;
 
   if (report.isPending) return <Skeleton className="h-[600px]" />;
   if (report.isError) return <ErrorState error={report.error} />;
@@ -20,7 +22,7 @@ export function Coaching() {
     return (
       <div className="space-y-5">
         <EmptyState title="Not enough games yet">
-          Coaching starts at 5 Summoner's Rift games. You have {report.data.games_analyzed}.
+          Coaching starts at 5 Summoner's Rift games. You have {report.data.games_analyzed}{mode === "all" ? "" : " in this mode"}.
         </EmptyState>
         {population && <RankComparison data={population} />}
       </div>
@@ -32,9 +34,14 @@ export function Coaching() {
     <div className="space-y-5">
       <Card title="In short">
         <p className="max-w-4xl text-lg leading-relaxed tracking-tight text-text/90">{coaching.summary}</p>
+        {mode !== "all" && (
+          <p className="mt-3 font-mono text-[11px] text-muted">
+            from your {report.data.games_analyzed} {(modeLabel ?? mode).toLowerCase()} games only
+          </p>
+        )}
       </Card>
 
-      {(report.data.writeup_enabled || report.data.report.writeup) && (
+      {mode === "all" && (report.data.writeup_enabled || report.data.report.writeup) && (
         // Keyed by report so a note asked for before a sync never shows next to the new numbers.
         <WriteupCard
           key={String(report.data.generated_at)}

@@ -536,3 +536,67 @@ def test_win_probability_does_not_retrain_past_the_cap(env) -> None:
     worker.win_model_max_games = 12  # far below the 24 cached games
     assert worker.train_models() is True
     assert worker.train_models() is False
+
+
+def test_game_mode_filters(env) -> None:
+    from lol_stat_tracker.web import queues
+
+    client, app, fake, _ = env
+    # Every third game is Normal Draft, the rest Ranked Solo (ARAM games are skipped as before).
+    original = fake.get_match
+
+    def mixed(match_id: str) -> dict[str, Any]:
+        payload = original(match_id)
+        index = int(match_id.split("_")[1]) - 1000
+        if payload["info"]["queueId"] == 420 and index % 3 == 0:
+            payload["info"]["queueId"] = 400
+        return payload
+
+    fake.get_match = mixed
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+
+    options = {q["key"]: q["games"] for q in client.get(f"/api/players/{PUUID}/queues").json()["queues"]}
+    assert options["all"] == 24
+    assert options["solo"] + options["draft"] == 24
+    assert options["draft"] > 0
+    assert "ranked" not in options  # no Flex games, so "ranked" would just repeat Solo
+
+    draft = client.get(f"/api/players/{PUUID}/matches?limit=100&queue=draft").json()["matches"]
+    assert len(draft) == options["draft"] and {m["queue_id"] for m in draft} == {400}
+    champs = client.get(f"/api/players/{PUUID}/champions?queue=solo").json()["champions"]
+    assert sum(c["games"] for c in champs) == options["solo"]
+
+    report = client.get(f"/api/players/{PUUID}/report?queue=solo").json()
+    assert report["queue"] == "solo"
+    assert report["games_analyzed"] == options["solo"]
+    assert report["report"]["basics"]["games"] == options["solo"]
+    assert report["writeup_enabled"] is False
+    # Cached with the main report, which doesn't leak the cache to clients.
+    assert client.get(f"/api/players/{PUUID}/report?queue=solo").json() == report
+    full = client.get(f"/api/players/{PUUID}/report").json()
+    assert full["games_analyzed"] == 24 and "by_queue" not in full["report"]
+
+    assert client.get(f"/api/players/{PUUID}/matches?queue=arena").status_code == 422
+    assert queues.queue_ids("ranked") == {420, 440}
+
+
+def test_throws_and_why_you_lost(env) -> None:
+    client, app, *_ = env
+    client.post("/api/players", json={"riot_id": "Tester#NA1", "server": "na1"})
+    run_worker(app)
+    assert client.get(f"/api/players/{PUUID}/throws").json()["available"] is False
+
+    app.state.worker.win_model_min_games = 20
+    assert app.state.worker.train_models() is True
+
+    tp = client.get(f"/api/players/{PUUID}/matches/NA1_1001").json()["win_probability"]["turning_points"]
+    assert set(tp) == {"costly", "gains", "peak", "low"}
+    assert all(p["swing"] < 0 for p in tp["costly"])
+
+    throws = client.get(f"/api/players/{PUUID}/throws?games=10").json()
+    assert throws["available"] is True
+    assert throws["games"] == 10
+    assert len(throws["per_game"]) == 10
+    assert all(p["fault"] == "you" for p in throws["worst"])
+    assert throws["thrown"] <= throws["losses"]
