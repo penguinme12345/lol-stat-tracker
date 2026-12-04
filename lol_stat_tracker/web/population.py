@@ -144,6 +144,11 @@ def maybe_train(session_scope, min_rows: int, max_rows: int) -> bool:
         return train(session, max_rows)
 
 
+def load_benchmarks(session: Session) -> dict[str, Any] | None:
+    loaded = registry.load_active(session, population.BENCHMARK_NAME, population.POPULATION_VERSION)
+    return loaded[0] if loaded else None
+
+
 def player_comparison(session: Session, player_games: pd.DataFrame, tier: str | None) -> dict[str, Any] | None:
     """'You vs. players at your rank' for the player's most played role, plus what wins games in that role."""
     loaded = registry.load_active(session, population.BENCHMARK_NAME, population.POPULATION_VERSION)

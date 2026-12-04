@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation, useOutletContext, useParams } from "react-router";
-import { ApiError, api, isActive, type Job, type Player } from "../lib/api";
-import { fromSlug, rankLabel, serverLabel, timeAgo } from "../lib/format";
+import { ApiError, api, isActive, type Job, type Player, type Title } from "../lib/api";
+import { fromSlug, rankLabel, roleLabel, serverLabel, timeAgo } from "../lib/format";
+import { TitleChip } from "../components/Playstyle";
 import { Badge, ChampionBackdrop, ErrorState, ProgressBar, Skeleton, cx } from "../components/ui";
 import { useMode, useQueues, useReport } from "../lib/queries";
 
@@ -18,8 +19,10 @@ const TABS = [
   { to: "", label: "Overview", end: true },
   { to: "matches", label: "Matches" },
   { to: "trends", label: "Trends" },
+  { to: "lp", label: "LP" },
   { to: "throws", label: "Throws" },
   { to: "champions", label: "Champions" },
+  { to: "matchups", label: "Matchups" },
   { to: "coaching", label: "Coaching" },
 ];
 
@@ -88,6 +91,12 @@ export function PlayerLayout() {
 
   const player = stateQuery.data?.player ?? playerQuery.data;
   const mostPlayed = Object.keys(report.data?.report.basics.most_played ?? {})[0] ?? null;
+  const style = report.data?.report.playstyle;
+  const mainWheel = style?.wheels[0];
+  const headerTitles = (style?.earned ?? [])
+    .map((key) => style?.titles.find((t) => t.key === key))
+    .filter((t): t is Title => !!t && t.kind !== "curse")
+    .slice(0, 4);
 
   return (
     <div className="space-y-6">
@@ -108,6 +117,23 @@ export function PlayerLayout() {
               {player.rank && <Badge tone="gold">{rankLabel(player.rank)}</Badge>}
               <span>updated {timeAgo(player.last_synced_at)}</span>
             </div>
+            {!matchId && (mainWheel || headerTitles.length > 0) && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {mainWheel && (
+                  <span
+                    className="mr-1 inline-flex items-baseline gap-1.5 rounded-sm border border-accent/40 bg-bg/70 px-2 py-1 text-[13px] backdrop-blur-sm"
+                    title={mainWheel.class.why}
+                  >
+                    <span className="font-mono text-[11px] text-muted">lv {mainWheel.level}</span>
+                    <span className="font-medium text-accent">{mainWheel.class.name}</span>
+                    <span className="font-mono text-[11px] text-faint">{roleLabel(mainWheel.role).toLowerCase()}</span>
+                  </span>
+                )}
+                {headerTitles.map((t) => (
+                  <TitleChip key={t.key} title={t} />
+                ))}
+              </div>
+            )}
           </div>
           <div className="flex flex-col items-start gap-1 sm:items-end">
             <button

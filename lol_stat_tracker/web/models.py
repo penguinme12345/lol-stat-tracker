@@ -170,3 +170,24 @@ class WriteupUsage(Base):
 
     day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD
     count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class RankSnapshot(Base):
+    """The player's Ranked Solo/Duo standing as Riot reported it at one sync.
+
+    Riot doesn't say how much LP each game gave, so LP per game is worked out from the change between two
+    snapshots (see web.lp). A new row is only stored when something changed.
+    """
+
+    __tablename__ = "rank_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    puuid: Mapped[str] = mapped_column(ForeignKey("players.puuid", ondelete="CASCADE"), index=True)
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Newest Ranked Solo game end time we had stored when the snapshot was taken (0 if none).
+    last_game_end_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    tier: Mapped[str] = mapped_column(String(16))
+    division: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    lp: Mapped[int] = mapped_column(Integer, default=0)
+    wins: Mapped[int] = mapped_column(Integer, default=0)
+    losses: Mapped[int] = mapped_column(Integer, default=0)

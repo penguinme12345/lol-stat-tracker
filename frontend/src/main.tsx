@@ -13,6 +13,7 @@ import { Coaching } from "./pages/Coaching";
 import { Home } from "./pages/Home";
 import { Legal, NotFound } from "./pages/Legal";
 import { Matches } from "./pages/Matches";
+import { Matchups } from "./pages/Matchups";
 import { Overview } from "./pages/Overview";
 import { PlayerLayout } from "./pages/PlayerLayout";
 
@@ -43,7 +44,9 @@ export const router = createBrowserRouter([
           { path: "matches/:matchId", lazy: async () => ({ Component: (await import("./pages/MatchDetail")).MatchDetail }) },
           { path: "throws", lazy: async () => ({ Component: (await import("./pages/Throws")).Throws }) },
           { path: "trends", lazy: async () => ({ Component: (await import("./pages/Trends")).Trends }) },
+          { path: "lp", lazy: async () => ({ Component: (await import("./pages/LpGains")).LpGains }) },
           { path: "champions", element: <Champions /> },
+          { path: "matchups", element: <Matchups /> },
           { path: "coaching", element: <Coaching /> },
         ],
       },
